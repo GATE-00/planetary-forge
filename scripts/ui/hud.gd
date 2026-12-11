@@ -38,7 +38,7 @@ var card_sub: Label
 var hp_bar: ProgressBar
 var shield_bar: ProgressBar
 var card_text: RichTextLabel
-var build_grid: HBoxContainer
+var build_grid: Container
 var tab_buttons := {}
 var active_tab := "BASIC"
 var mp_panel: PanelContainer
@@ -69,11 +69,16 @@ var factory_upgrade_btn: Button
 var factory_list: ItemList
 var factory_list_ids: Array[String] = []     ## ItemList index -> unit id ("" for tier headers)
 var _factory_sig := ""
+var bottom_bar: HBoxContainer          ## card | build bar | command panel, laid out side by side (no overlap at 1280x720)
+var menu_button: Button
+var gameplay_panels: Array[Control] = []   ## hidden while the Start Menu is up
+var menu_mode := false
+var _root: Control
 var command_panel: PanelContainer
 var command_label: Label
 var order_buttons := {}                ## "attack_move" / "patrol" / "stop" -> Button
 var range_buttons := {}                ## "attack" / "sensor" / "shield" / "all" -> Button
-const HOTKEY_HINT := "WASD/Arrows pan | Q/E rotate | Wheel zoom | RMB-drag orbit | LMB select, drag box, Shift add, dbl-click type | RMB move / attack | A Attack-Move | P Patrol | X Stop | F1-F4 ranges"
+const HOTKEY_HINT := "WASD/Arrows pan | Q/E rotate | Wheel zoom | RMB-drag orbit | LMB select, drag box, Shift add, dbl-click type | RMB move / attack | A Attack-Move | P Patrol | X Stop | F1-F4 ranges | Esc menu"
 
 
 # ---- styling ---------------------------------------------------------------------------
@@ -152,20 +157,67 @@ func setup(m: Node) -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _make_theme()
 	add_child(root)
+	_root = root
 	_build_top(root)
-	_build_card(root)
+	bottom_bar = HBoxContainer.new()
+	bottom_bar.name = "BottomBar"
+	bottom_bar.add_theme_constant_override("separation", 10)
+	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(bottom_bar)
+	_place(bottom_bar, 0, 1, 1, 1, 10, -236, -10, -10)
+	gameplay_panels.append(bottom_bar)
+	_build_card(bottom_bar)
 	_build_factory_panel(root)
-	_build_build_panel(root)
-	_build_command_panel(root)
+	_build_build_panel(bottom_bar)
+	_build_command_panel(bottom_bar)
 	_build_multiplayer(root)
 	_build_world(root)
 	_build_factions(root)
+	_dock_drawers()
 	_refresh()
+
+
+## Gameplay HUD (top bar, selection card, build bar, command panel, world readout) on / off.
+## The multiplayer + faction drawers are separate: the Start Menu reuses them.
+func set_gameplay_visible(v: bool) -> void:
+	for p in gameplay_panels:
+		p.visible = v
+	if not v:
+		factory_panel.visible = false
+
+
+func on_world_built() -> void:
+	set_gameplay_visible(true)
+	_factory_sig = ""
+	_prev_totals = {}
+	_rates = {}
+	_refresh()
+
+
+func on_world_torn_down() -> void:
+	set_gameplay_visible(false)
+	factory_panel.visible = false
+
+
+## Start Menu mode: drawers dock beside the menu column instead of under the in-game top bar.
+func set_menu_mode(on: bool) -> void:
+	menu_mode = on
+	_dock_drawers()
+
+
+func _dock_drawers() -> void:
+	if menu_mode:
+		_place(faction_panel, 0, 0, 0, 1, 540, 70, 1140, -50)
+		_place(mp_panel, 0, 0, 0, 0, 540, 70, 950, 500)
+	else:
+		_place(faction_panel, 0, 0, 0, 1, 10, 168, 520, -150)
+		_place(mp_panel, 1, 0, 1, 0, -400, 70, -10, 470)
 
 
 func _build_top(root: Control) -> void:
 	var p := PanelContainer.new()
 	root.add_child(p)
+	gameplay_panels.append(p)
 	_place(p, 0, 0, 1, 0, 0, 0, 0, 62)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 2)
@@ -178,15 +230,20 @@ func _build_top(root: Control) -> void:
 	econ_label.fit_content = true
 	econ_label.scroll_active = false
 	econ_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	econ_label.clip_contents = true
 	econ_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row1.add_child(econ_label)
-	var cams := ["1 Infantry", "2 Tank", "3 Base", "4 Titan", "5 Orbit", "6 Ridge"]
-	for i in cams.size():
-		_btn(row1, cams[i], func(): main.focus_preset(i + 1), "Camera focus (hotkey %d)" % (i + 1))
 	var fb := _btn(row1, "FACTIONS", func(): faction_panel.visible = not faction_panel.visible, "Inspect the 4 factions and pick yours")
 	fb.add_theme_color_override("font_color", Palette.GREEN)
-	var mp := _btn(row1, "MULTIPLAYER / SERVERS", func(): mp_panel.visible = not mp_panel.visible, "Host a server or browse open servers")
+	var mp := _btn(row1, "MULTIPLAYER", func(): mp_panel.visible = not mp_panel.visible, "Host a server or browse open servers")
 	mp.add_theme_color_override("font_color", Palette.AMBER)
+	menu_button = _btn(row1, "MENU [Esc]", func(): main.flow.toggle_pause(), "Pause menu (Esc)")
+	menu_button.add_theme_font_size_override("font_size", 12)
+	menu_button.add_theme_color_override("font_color", Color("8fb3cc"))
+	menu_button.add_theme_color_override("font_hover_color", Color.WHITE)
+	menu_button.add_theme_stylebox_override("normal", sb(Color("101a25"), Color("2f4a62"), 1, 12, 5))
+	menu_button.add_theme_stylebox_override("hover", sb(Color("1d2d3f"), Palette.CYAN, 1, 12, 5))
+	menu_button.add_theme_stylebox_override("pressed", sb(Color("0c3a48"), Palette.CYAN, 2, 12, 5))
 	var row2 := HBoxContainer.new()
 	vb.add_child(row2)
 	stats_label = Label.new()
@@ -196,18 +253,29 @@ func _build_top(root: Control) -> void:
 	tool_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tool_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tool_label.add_theme_color_override("font_color", Palette.AMBER)
+	tool_label.clip_text = true
 	row2.add_child(tool_label)
 	badge = Label.new()
 	badge.text = "STRATEGIC CRT MODE (3D CULLED)"
 	badge.add_theme_color_override("font_color", Palette.GREEN)
 	badge.visible = false
 	row2.add_child(badge)
+	# camera shortcuts: compact pills on the second row so the top bar fits 1280 px
+	var cams := ["1 Inf", "2 Tank", "3 Base", "4 Titan", "5 Orbit", "6 Ridge"]
+	row2.add_theme_constant_override("separation", 4)
+	for i in cams.size():
+		var cb := _btn(row2, cams[i], func(): main.focus_preset(i + 1), "Camera focus (hotkey %d)" % (i + 1))
+		cb.add_theme_font_size_override("font_size", 12)
+		cb.add_theme_stylebox_override("normal", sb(Color("16212e"), Palette.HUD_BORDER, 1, 3, 2))
+		cb.add_theme_stylebox_override("hover", sb(Color("1d2d3f"), Palette.CYAN, 1, 3, 2))
+		cb.add_theme_stylebox_override("pressed", sb(Color("0c3a48"), Palette.CYAN, 2, 3, 2))
 
 
 func _build_card(root: Control) -> void:
 	var p := PanelContainer.new()
 	root.add_child(p)
-	_place(p, 0, 1, 0, 1, 10, -236, 400, -10)
+	p.custom_minimum_size = Vector2(300, 0)
+	p.size_flags_vertical = Control.SIZE_FILL
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 3)
 	p.add_child(vb)
@@ -231,7 +299,7 @@ func _build_card(root: Control) -> void:
 func _build_factory_panel(root: Control) -> void:
 	factory_panel = PanelContainer.new()
 	root.add_child(factory_panel)
-	_place(factory_panel, 0, 1, 0, 1, 10, -566, 400, -246)
+	_place(factory_panel, 0, 1, 0, 1, 10, -566, 310, -246)
 	factory_panel.visible = false
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 3)
@@ -319,23 +387,28 @@ func _refresh_factory_panel() -> void:
 func _build_build_panel(root: Control) -> void:
 	var p := PanelContainer.new()
 	root.add_child(p)
-	_place(p, 0.5, 1, 0.5, 1, -300, -126, 400, -10)
+	p.name = "BuildPanel"
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.size_flags_vertical = Control.SIZE_SHRINK_END
 	var vb := VBoxContainer.new()
 	p.add_child(vb)
 	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 3)
 	vb.add_child(tabs)
 	for t in TABS:
 		var b := _btn(tabs, t, func(): _select_tab(t))
 		b.toggle_mode = true
+		b.add_theme_font_size_override("font_size", 13)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tab_buttons[t] = b
-	build_grid = HBoxContainer.new()
-	build_grid.add_theme_constant_override("separation", 6)
+	build_grid = HFlowContainer.new()
+	build_grid.add_theme_constant_override("h_separation", 6)
+	build_grid.add_theme_constant_override("v_separation", 6)
 	vb.add_child(build_grid)
 	var hint := Label.new()
 	hint.text = HOTKEY_HINT
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(680, 0)
+	hint.custom_minimum_size = Vector2(0, 0)
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color("6f8aa0"))
 	vb.add_child(hint)
@@ -346,7 +419,8 @@ func _build_build_panel(root: Control) -> void:
 func _build_command_panel(root: Control) -> void:
 	command_panel = PanelContainer.new()
 	root.add_child(command_panel)
-	_place(command_panel, 1, 1, 1, 1, -490, -128, -10, -10)
+	command_panel.custom_minimum_size = Vector2(380, 0)
+	command_panel.size_flags_vertical = Control.SIZE_SHRINK_END
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	command_panel.add_child(vb)
@@ -408,7 +482,7 @@ func _select_tab(t: String) -> void:
 		c.queue_free()
 	for item in TABS[t]:
 		var b := _btn(build_grid, item[0], func(): _activate(item))
-		b.custom_minimum_size = Vector2(110, 54)
+		b.custom_minimum_size = Vector2(100, 54)
 		b.add_theme_stylebox_override("normal", sb(Color("16212e"), TAB_COLORS[t].darkened(0.35), 2))
 	_refresh()
 
@@ -429,7 +503,6 @@ func _activate(item: Array) -> void:
 func _build_multiplayer(root: Control) -> void:
 	mp_panel = PanelContainer.new()
 	root.add_child(mp_panel)
-	_place(mp_panel, 1, 0, 1, 0, -400, 70, -10, 470)
 	mp_panel.visible = false
 	var vb := VBoxContainer.new()
 	mp_panel.add_child(vb)
@@ -516,6 +589,8 @@ func _refresh_server_list() -> void:
 # ---- live updates ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if main == null or not main.world_ready:
+		return
 	_timer += delta
 	_rate_timer += delta
 	if _rate_timer >= 1.0:
@@ -542,7 +617,7 @@ func _rate_text(k: int) -> String:
 
 
 func _refresh() -> void:
-	if main == null:
+	if main == null or not main.world_ready:
 		return
 	var m = main.manager
 	var t: Dictionary = m.totals()
@@ -618,6 +693,7 @@ func _refresh_card() -> void:
 func _build_world(root: Control) -> void:
 	var p := PanelContainer.new()
 	root.add_child(p)
+	gameplay_panels.append(p)
 	_place(p, 0, 0, 0, 0, 10, 70, 330, 160)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 3)
@@ -654,7 +730,6 @@ func _refresh_world() -> void:
 func _build_factions(root: Control) -> void:
 	faction_panel = PanelContainer.new()
 	root.add_child(faction_panel)
-	_place(faction_panel, 0, 0, 0, 0, 10, 168, 520, 720)
 	faction_panel.visible = false
 	var vb := VBoxContainer.new()
 	faction_panel.add_child(vb)

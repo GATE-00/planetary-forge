@@ -25,6 +25,9 @@ var _target_zoom := 120.0
 var look_height := 0.0           ## raise the look-at point (to frame tall experimentals)
 var _target_height := 0.0
 var enable_input := true
+## User settings (Settings & Controls panel): WASD pan speed and mouse-wheel zoom sensitivity multipliers.
+var pan_speed_scale := 1.0
+var zoom_sensitivity := 1.0
 ## Returns true while a text field has focus (WASD / Q / E are ignored then). Set by Main.
 var input_blocked: Callable = Callable()
 ## Keys temporarily ignored for panning until released (e.g. A after it armed Attack-Move).
@@ -78,7 +81,7 @@ func focus_on(dir: Vector3, new_zoom: float, height := 0.0) -> void:
 
 
 func zoom_by(factor: float) -> void:
-	_target_zoom = clampf(_target_zoom * factor, MIN_ZOOM, MAX_ZOOM)
+	_target_zoom = clampf(_target_zoom * pow(factor, zoom_sensitivity), MIN_ZOOM, MAX_ZOOM)
 
 
 func pan(right: float, forward: float, dt: float) -> void:
@@ -88,7 +91,7 @@ func pan(right: float, forward: float, dt: float) -> void:
 	var fwd := b * Vector3(-sin(yaw), 0, -cos(yaw))
 	var rgt := fwd.cross(b.y)
 	var disp := (fwd * forward + rgt * right)
-	var speed := pan_speed_for_zoom(_target_zoom) * minf(1.0, Vector2(right, forward).length())
+	var speed := pan_speed_for_zoom(_target_zoom) * pan_speed_scale * minf(1.0, Vector2(right, forward).length())
 	var dist := speed * dt
 	var axis := _target_dir.cross(disp.normalized())
 	if axis.length_squared() > 1e-10:

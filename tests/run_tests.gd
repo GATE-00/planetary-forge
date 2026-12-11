@@ -26,8 +26,16 @@ var _ran := false
 
 func _process(_delta: float) -> bool:
 	if _ran:
-		return true
+		return false
 	_ran = true
+	_run_all()          # coroutine: the app-flow tests below await real frames
+	return false
+
+
+func _run_all() -> void:
+	# never touch the player's real settings file
+	GameSettings.default_path = "user://settings_test.cfg"
+	DirAccess.remove_absolute("user://settings_test.cfg")
 	test_spherical_math()
 	test_scale_proportions()
 	test_scale_hierarchy()
@@ -58,11 +66,18 @@ func _process(_delta: float) -> bool:
 	test_building_designs()
 	test_projectile_physics()
 	test_combat_in_main()
+	test_game_boot_and_start_menu()
+	test_launch_through_loading_screen()
+	test_escape_priority_and_pause()
+	test_restart_and_return_to_menu()
+	test_settings_persistence()
+	await test_async_loading_flow()
+	await test_hud_layout()
+	DirAccess.remove_absolute("user://settings_test.cfg")
 	print("\nRESULT: %d passed, %d failed (Godot %s)" % [passed, failed, Engine.get_version_info().string])
 	for c in root.get_children():
 		c.free()
 	quit(1 if failed > 0 else 0)
-	return true
 
 
 ## Test planet: default seed with a start site (flat plateau, ridge, grove, sea) at the test origin.
@@ -1945,3 +1960,311 @@ func test_combat_in_main() -> void:
 	check(not m.projectiles.visible and not m.order_visuals.visible, "projectile FX + order lines hidden in Strategic CRT")
 	m._on_strategic_changed(false)
 	m.queue_free()
+
+
+# ---- Start Menu / Pause Menu / Loading Screen / settings --------------------------------------------------
+
+func _menu_main() -> Node:
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	m.boot_mode = 1        # Main.BootMode.MENU: boot like a normal F5 launch
+	root.add_child(m)
+	return m
+
+
+func _esc_event() -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_ESCAPE
+	ev.pressed = true
+	return ev
+
+
+func _node_count() -> int:
+	return int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+
+
+func _orphans() -> int:
+	return int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+
+func test_game_boot_and_start_menu() -> void:
+	print("[boot into the Start Menu]")
+	var m := _menu_main()
+	var f: GameFlow = m.flow
+	check(f.state == GameFlow.State.START_MENU, "normal launch boots into START_MENU")
+	check(not m.world_ready and m.manager == null and m.hud != null, "no match simulation exists in the menu (idle)")
+	check(m.hud.gameplay_panels.all(func(p): return not p.visible), "gameplay HUD hidden in the Start Menu")
+	check(f.start_menu.visible and f.start_menu.title_label.text == "PLANETARY FORGE", "Start Menu shows the PLANETARY FORGE title")
+	check(f.start_menu.subtitle_label.text == "ORBITAL REAL-TIME STRATEGY · 42 KM² SPHERICAL WARFARE", "subtitle present")
+	check(f.start_menu.badge_label.text.contains("v" + NetworkManager.VERSION) and f.start_menu.badge_label.text.contains("GODOT 4."), "version / engine badge present")
+	check(m.backdrop_planet != null and near(m.backdrop_planet.surface_area_km2(), 42.0, 0.2) and m.backdrop_planet.surface != null, "42 km² planet backdrop is generated and alive")
+	check(m.backdrop_camera != null and m.backdrop_camera.current, "orbit backdrop camera is current")
+	var p0: Vector3 = m.backdrop_camera.global_position
+	m._process(2.0)
+	check(m.backdrop_camera.global_position.distance_to(p0) > 5.0,
+			"backdrop camera slowly orbits the planet (moved %.0f m in 2 s)" % m.backdrop_camera.global_position.distance_to(p0))
+	check(not m.get_tree().paused, "tree is not paused in the Start Menu")
+	var sm: StartMenu = f.start_menu
+	for b in [sm.skirmish_btn, sm.multiplayer_btn, sm.codex_btn, sm.settings_btn, sm.quit_btn]:
+		check(b != null and b.text != "", "menu action present: " + b.text)
+	check(sm.faction_buttons.size() == 4 and sm.climate_buttons.size() == 4, "setup card offers 4 factions and 4 climates")
+	sm.show_panel("skirmish")
+	check(sm.setup_card.visible and not m.hud.mp_panel.visible and not m.hud.faction_panel.visible, "Skirmish opens the inline setup card")
+	sm.show_panel("multiplayer")
+	check(m.hud.mp_panel.visible and not sm.setup_card.visible, "Multiplayer opens the existing server browser panel")
+	sm.show_panel("codex")
+	check(m.hud.faction_panel.visible and not m.hud.mp_panel.visible, "Factions Codex opens the existing faction inspector")
+	sm.show_panel("")
+	check(not m.hud.faction_panel.visible and not m.hud.mp_panel.visible and not sm.setup_card.visible, "panels close again")
+	sm.seed_edit.text = "12ab34"
+	sm.seed_edit.text_changed.emit("12ab34")
+	check(sm.seed_edit.text == "1234" and sm.seed_value() == 1234, "seed field accepts digits only")
+	sm.randomize_seed()
+	check(sm.seed_edit.text.is_valid_int(), "Randomize produces a numeric seed")
+	var traits_ok := true
+	for t in StartMenu.TRAITS:
+		traits_ok = traits_ok and t.length() > 20 and not t.contains("\n")
+	check(StartMenu.TRAITS.size() == 4 and traits_ok, "each faction has a 1-line logistics + mechanic trait summary")
+	m.free()
+
+
+func test_launch_through_loading_screen() -> void:
+	print("[Skirmish launch -> Loading Screen -> IN_GAME]")
+	var m := _menu_main()
+	var f: GameFlow = m.flow
+	var sm: StartMenu = f.start_menu
+	var states: Array[int] = []
+	f.state_changed.connect(func(n, _o): states.append(n))
+	sm.show_panel("skirmish")
+	sm.select_faction(FactionTypes.FactionId.ZEPHYR_COLLECTIVE)
+	sm.select_preset(PlanetGenerator.Preset.DESERT)
+	sm.seed_edit.text = "4242"
+	sm.launch_btn.pressed.emit()
+	check(f.state == GameFlow.State.IN_GAME and states == [GameFlow.State.LOADING, GameFlow.State.IN_GAME], "launch runs LOADING then enters IN_GAME")
+	var log: Array = f.loading.log
+	var stages: Array = log.filter(func(e): return e.stage >= 0 and e.stage < 5)
+	check(stages.size() == 5 and stages[0].text == "Initializing 42 km² spherical planet…" and stages[4].text == "Deploying command base & orbital camera…",
+			"loading ran all 5 stages in order")
+	var mono := true
+	for i in range(1, log.size()):
+		mono = mono and log[i].progress >= log[i - 1].progress
+	check(near(log[0].progress, 0.0) and near(log[log.size() - 1].progress, 1.0) and mono, "progress runs monotonically 0 -> 1")
+	check(m.world_ready and m.manager != null and m.manager.buildings.size() >= 25, "match world built (%d buildings)" % m.manager.buildings.size())
+	check(m.player_faction == FactionTypes.FactionId.ZEPHYR_COLLECTIVE and m.showcase["factory"].faction_id == FactionTypes.FactionId.ZEPHYR_COLLECTIVE,
+			"chosen faction applied (Zephyr factory)")
+	check(m.planet.planet_seed == 4242 and m.planet.preset == PlanetGenerator.Preset.DESERT and m.network.planet_seed == 4242, "chosen seed + climate applied to the planet")
+	check(f.config.seed == 4242 and f.config.preset == 2 and f.config.faction == 2, "flow remembers the match config for Restart")
+	check(not sm.visible and m.backdrop_planet == null and m.backdrop_camera == null, "menu + backdrop gone during the match")
+	check(m.hud.gameplay_panels.all(func(p): return p.visible) and not f.loading.visible and not f.loading.active, "gameplay HUD visible, loading screen dismissed")
+	check(m.camera.enable_input and not m.get_tree().paused, "camera input live in IN_GAME")
+	check(f.loading.layer > m.hud.layer and f.loading.process_mode == Node.PROCESS_MODE_ALWAYS, "loading screen sits above all UI and is PROCESS_MODE_ALWAYS")
+	check(LoadingScreen.TIPS.size() >= 10, "%d rotating tactical tips" % LoadingScreen.TIPS.size())
+	var all_tips := " ".join(LoadingScreen.TIPS)
+	for kw in ["adjacency", "HELIOS", "IRONCLAD", "ZEPHYR", "CRT", "F1", "WASD", "Shift"]:
+		check(all_tips.to_lower().contains(kw.to_lower()), "tips cover " + kw)
+	m.free()
+
+
+func test_escape_priority_and_pause() -> void:
+	print("[Esc priority + pause]")
+	var m := _main_scene()
+	var f: GameFlow = m.flow
+	check(f.state == GameFlow.State.IN_GAME, "skip-to-match boots straight into IN_GAME (tests / --skip-menu)")
+	var tree := m.get_tree()
+	m.order_mode = "attack_move"
+	m.hud.faction_panel.visible = true
+	f._unhandled_input(_esc_event())
+	check(m.order_mode == "" and m.hud.faction_panel.visible and f.state == GameFlow.State.IN_GAME and not tree.paused, "Esc #1 cancels the armed order first")
+	f._unhandled_input(_esc_event())
+	check(not m.hud.faction_panel.visible and f.state == GameFlow.State.IN_GAME and not tree.paused, "Esc #2 closes the open drawer")
+	m.hud.mp_panel.visible = true
+	check(f.handle_escape() == "close_drawer" and not m.hud.mp_panel.visible, "multiplayer drawer closes before pausing")
+	f._unhandled_input(_esc_event())
+	check(f.state == GameFlow.State.PAUSED and tree.paused and f.pause_menu.visible, "Esc #3 opens the Pause Menu and pauses the tree")
+	check(f.pause_menu.process_mode == Node.PROCESS_MODE_ALWAYS and f.settings_panel.process_mode == Node.PROCESS_MODE_ALWAYS and f.loading.process_mode == Node.PROCESS_MODE_ALWAYS,
+			"pause / settings / loading UI are PROCESS_MODE_ALWAYS")
+	check(not f.pause_menu.mp_note.visible, "no multiplayer note in single player")
+	f.pause_menu.settings_btn.pressed.emit()
+	check(f.settings_panel.is_open() and f.state == GameFlow.State.PAUSED, "Pause -> Settings opens the shared settings panel")
+	check(f.handle_escape() == "close_settings" and not f.settings_panel.is_open() and f.state == GameFlow.State.PAUSED, "Esc closes settings first while paused")
+	f._unhandled_input(_esc_event())
+	check(f.state == GameFlow.State.IN_GAME and not tree.paused and not f.pause_menu.visible, "Esc again resumes (IN_GAME, tree unpaused)")
+	m.hud.menu_button.pressed.emit()
+	check(f.state == GameFlow.State.PAUSED and tree.paused, "top-bar MENU [Esc] button pauses")
+	f.pause_menu.resume_btn.pressed.emit()
+	check(f.state == GameFlow.State.IN_GAME and not tree.paused, "Resume Match button resumes")
+	m.network.active = true        # pretend a multiplayer session is running
+	f.pause()
+	check(f.state == GameFlow.State.PAUSED and not tree.paused and f.pause_menu.mp_note.visible and f.pause_menu.mp_note.text.contains("SIMULATION RUNNING"),
+			"multiplayer: overlay shows the note and the simulation keeps running")
+	f.resume()
+	m.network.active = false
+	var cam_before: Vector3 = m.camera._target_dir
+	f.pause()
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_1
+	ev.pressed = true
+	m._unhandled_input(ev)
+	check(m.camera._target_dir == cam_before, "gameplay hotkeys are ignored while paused")
+	f.resume()
+	m.free()
+
+
+func test_restart_and_return_to_menu() -> void:
+	print("[Restart Match / Return to Start Menu]")
+	var m := _menu_main()
+	var f: GameFlow = m.flow
+	var menu_nodes := _node_count()
+	var menu_orphans := _orphans()
+	f.start_match({"faction": 3, "preset": 1, "seed": 777})
+	check(f.state == GameFlow.State.IN_GAME and m.planet.planet_seed == 777 and m.player_faction == 3, "match started (Ironclad / Arctic / 777)")
+	m.spawn_skirmish_targets()
+	m.selected = m.showcase["tank"]
+	m.set_selection([m.showcase["tank"]])
+	m.order_mode = "patrol"
+	m.camera.pan_speed_scale = 2.5
+	var units0: int = m.mobile_units.size()
+	var ents0: int = m.entities.size()
+	f.pause()
+	var old_manager = m.manager
+	f.pause_menu.restart_btn.pressed.emit()
+	check(f.state == GameFlow.State.IN_GAME and not m.get_tree().paused and not f.pause_menu.visible, "Restart Match returns to IN_GAME unpaused")
+	check(m.manager != old_manager and not is_instance_valid(old_manager), "restart rebuilt the world (old simulation freed)")
+	check(m.planet.planet_seed == 777 and m.planet.preset == 1 and m.player_faction == 3, "restart keeps the same faction / climate / seed")
+	check(m.selected == null and m.selection.is_empty() and m.order_mode == "" and m.mobile_units.size() < units0 and m.entities.size() <= ents0,
+			"restart reset selection, orders and skirmish targets")
+	check(near(m.camera.pan_speed_scale, m.settings.pan_speed), "settings re-applied to the fresh camera")
+	var n1 := _node_count()
+	var o1 := _orphans()
+	f.restart_match()
+	f.restart_match()
+	var n2 := _node_count()
+	check(n2 == n1, "repeated restarts leak no nodes (%d -> %d)" % [n1, n2])
+	check(_orphans() <= o1, "no orphan nodes after restarts (%d -> %d)" % [o1, _orphans()])
+	f.pause()
+	f.pause_menu.menu_btn.pressed.emit()
+	check(f.state == GameFlow.State.START_MENU and not m.get_tree().paused and f.start_menu.visible, "Return to Start Menu lands in START_MENU, unpaused")
+	check(not m.world_ready and m.manager == null and m.planet == null and m.entities.is_empty() and m.mobile_units.is_empty() and m.selected == null,
+			"match state fully reset")
+	check(m.hud.gameplay_panels.all(func(p): return not p.visible) and m.backdrop_planet != null and m.backdrop_camera.current, "HUD hidden again, backdrop planet rebuilt")
+	check(_node_count() == menu_nodes and _orphans() <= menu_orphans, "returning to the menu leaks no nodes (%d vs %d at boot)" % [_node_count(), menu_nodes])
+	check(f.state_log.has(GameFlow.State.LOADING), "transitions passed through LOADING")
+	f.start_match(f.start_menu.config())
+	check(f.state == GameFlow.State.IN_GAME and m.world_ready, "a second match launches cleanly from the menu")
+	m.free()
+
+
+func test_settings_persistence() -> void:
+	print("[settings persistence + live apply]")
+	DirAccess.remove_absolute("user://settings_test.cfg")
+	var m := _main_scene()
+	var s: GameSettings = m.settings
+	var sp: SettingsPanel = m.flow.settings_panel
+	check(near(s.pan_speed, 1.0) and near(s.zoom_sensitivity, 1.0) and s.crt_scanlines and s.bloom, "defaults: 1.0x pan / zoom, scanlines + bloom on")
+	var a0: Vector3 = m.camera._target_dir
+	m.camera.pan(1.0, 0.0, 1.0)
+	var d1: float = m.camera._target_dir.angle_to(a0)
+	m.camera._target_dir = a0
+	sp.pan_slider.value = 2.0
+	check(near(s.pan_speed, 2.0) and near(m.camera.pan_speed_scale, 2.0), "pan-speed slider applies to the live camera")
+	m.camera.pan(1.0, 0.0, 1.0)
+	var d2: float = m.camera._target_dir.angle_to(a0)
+	check(near(d2 / d1, 2.0, 0.02), "2.0x pan speed moves the camera twice as far (%.3fx)" % (d2 / d1))
+	m.camera._target_zoom = 100.0
+	sp.zoom_slider.value = 2.0
+	m.camera.zoom_by(0.5)
+	check(near(m.camera.zoom_sensitivity, 2.0) and near(m.camera._target_zoom, 25.0, 0.01), "zoom sensitivity scales wheel steps (100 m -> %.1f m)" % m.camera._target_zoom)
+	sp.crt_check.button_pressed = false
+	check(not s.crt_scanlines and near(float(m.crt_rect_material.get_shader_parameter("scanline_strength")), 0.0), "scanline toggle updates the CRT shader live")
+	sp.bloom_check.button_pressed = false
+	check(not s.bloom and not m.world_env.glow_enabled, "bloom toggle updates the environment glow live")
+	var cfg := ConfigFile.new()
+	check(cfg.load("user://settings_test.cfg") == OK and near(float(cfg.get_value("camera", "pan_speed")), 2.0) and bool(cfg.get_value("display", "bloom")) == false,
+			"settings saved to the ConfigFile immediately")
+	check(sp.CONTROLS.size() >= 4 and sp.pan_value.text == "2.00×", "controls reference table + value readouts present")
+	m.free()
+	var m2 := _main_scene()
+	check(near(m2.settings.pan_speed, 2.0) and not m2.settings.bloom and not m2.settings.crt_scanlines, "settings persist across sessions")
+	check(near(m2.camera.pan_speed_scale, 2.0) and not m2.world_env.glow_enabled and near(float(m2.crt_rect_material.get_shader_parameter("scanline_strength")), 0.0),
+			"persisted settings applied to a freshly built world")
+	m2.flow.settings_panel.open()
+	check(near(m2.flow.settings_panel.pan_slider.value, 2.0) and not m2.flow.settings_panel.bloom_check.button_pressed, "settings panel reflects the stored values")
+	m2.settings.reset_defaults()
+	check(m2.world_env.glow_enabled and near(m2.camera.pan_speed_scale, 1.0), "reset to defaults applies live")
+	var bad := GameSettings.new("user://settings_test.cfg")
+	bad.set_value("pan_speed", 99.0)
+	check(near(bad.pan_speed, GameSettings.PAN_MAX), "out-of-range values are clamped")
+	m2.free()
+	DirAccess.remove_absolute("user://settings_test.cfg")
+
+
+func test_async_loading_flow() -> void:
+	print("[loading screen with real frames: fades, eased bar, paused-tree restart]")
+	var m := _menu_main()
+	var f: GameFlow = m.flow
+	var ld: LoadingScreen = f.loading
+	ld.fast = false
+	var seen_progress: Array[float] = []
+	var seen_states: Array[int] = []
+	f.state_changed.connect(func(n, _o): seen_states.append(n))
+	ld.stage_changed.connect(func(_i, _t, p): seen_progress.append(p))
+	f.start_match({"faction": 1, "preset": 0, "seed": 99})
+	check(f.state == GameFlow.State.LOADING and ld.visible and f.busy, "start_match yields while the loading screen fades in (not frozen)")
+	var frames := 0
+	while f.state == GameFlow.State.LOADING and frames < 2400:
+		await process_frame
+		frames += 1
+	check(f.state == GameFlow.State.IN_GAME and m.world_ready and m.planet.planet_seed == 99 and m.player_faction == 1, "async match launch completes (%d frames)" % frames)
+	check(seen_progress.size() == 6 and near(seen_progress[5], 1.0) and seen_progress[1] > seen_progress[0], "progress stepped through every stage to 1.0")
+	check(not ld.visible and not ld.active and near(ld.progress, 1.0), "loading screen faded out and hid")
+	check(seen_states == [GameFlow.State.LOADING, GameFlow.State.IN_GAME], "state machine: LOADING -> IN_GAME")
+	# restart from the PAUSED (tree.paused) state: ALWAYS-processed loading UI must keep animating
+	f.pause()
+	check(m.get_tree().paused, "tree paused")
+	f.restart_match()
+	frames = 0
+	while f.state == GameFlow.State.LOADING and frames < 2400:
+		await process_frame
+		frames += 1
+	check(f.state == GameFlow.State.IN_GAME and not m.get_tree().paused and m.world_ready, "restart from PAUSED completes through the loading screen (%d frames)" % frames)
+	# return to menu
+	f.return_to_menu()
+	frames = 0
+	while f.state == GameFlow.State.LOADING and frames < 2400:
+		await process_frame
+		frames += 1
+	await process_frame
+	check(f.state == GameFlow.State.START_MENU and not m.world_ready and m.backdrop_planet != null and f.start_menu.visible, "async return to Start Menu completes")
+	ld.fast = true
+	m.free()
+	await process_frame
+
+
+func test_hud_layout() -> void:
+	print("[HUD layout at 1280x720 and 1600x900]")
+	var m := _main_scene()
+	for res in [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080)]:
+		root.size = res
+		for i in 3:
+			await process_frame
+		var bar: HBoxContainer = m.hud.bottom_bar
+		var rects: Array[Rect2] = []
+		for c in bar.get_children():
+			if c is Control and c.visible:
+				rects.append(c.get_global_rect())
+		var overlap := false
+		for i in rects.size():
+			for j in range(i + 1, rects.size()):
+				if rects[i].grow(-1.0).intersects(rects[j].grow(-1.0)):
+					overlap = true
+		check(rects.size() == 3 and not overlap, "%dx%d: card, build bar and command panel sit side by side without overlap" % [res.x, res.y])
+		var inside := true
+		for r in rects:
+			inside = inside and r.position.x >= -0.5 and r.end.x <= res.x + 0.5 and r.end.y <= res.y + 0.5
+		check(inside, "%dx%d: bottom panels stay on screen" % [res.x, res.y])
+		var mb: Rect2 = m.hud.menu_button.get_global_rect()
+		check(mb.end.x <= res.x + 0.5 and m.hud.menu_button.text == "MENU [Esc]", "%dx%d: MENU [Esc] pill is visible in the top bar" % [res.x, res.y])
+		var bp: Control = m.hud.tab_buttons["EXPERIMENTALS"]
+		var cp: Rect2 = m.hud.command_panel.get_global_rect()
+		check(not bp.get_global_rect().intersects(cp), "%dx%d: EXPERIMENTALS tab clear of the command panel" % [res.x, res.y])
+	root.size = Vector2i(1152, 648)
+	m.free()

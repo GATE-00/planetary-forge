@@ -95,6 +95,37 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
 
 ![Strategic CRT mode](docs/screenshots/strategic_crt.png)
 
+## Start Menu, Pause Menu & Loading Screens
+The game boots (F5) into the **Start Menu** over a live, slowly orbiting 42 km² planet (starfield + atmosphere, no HUD, no
+simulation running). App flow is a small state machine, `GameFlow` (`scripts/ui/game_flow.gd`):
+`START_MENU → LOADING → IN_GAME ⇄ PAUSED → LOADING → …`.
+
+![Start Menu over the orbiting planet with the Skirmish setup card](docs/screenshots/start_menu.png)
+
+* **Start Menu** (`scripts/ui/start_menu.gd`): *Skirmish / New Match* (faction with 1-line logistics + signature-mechanic summary, climate
+  Temperate / Arctic / Desert / Storm, editable seed + Randomize, **Launch Match**), *Multiplayer / Servers* (the existing server browser;
+  hosting / joining launches the match), *Factions Codex* (the existing faction inspector, T1–T5 rosters), *Settings & Controls*, *Quit*.
+* **Pause Menu** (`Esc` or the `MENU [Esc]` pill in the top bar): Resume, Restart Match (same faction / climate / seed), Settings & Controls,
+  Return to Start Menu, Quit. `Esc` priority: cancel an armed order / placement → close an open drawer (Factions / Multiplayer / Settings) →
+  toggle pause. Single-player pauses the tree (`get_tree().paused`; menu / settings / loading UI are `PROCESS_MODE_ALWAYS`); with an active
+  multiplayer session the simulation keeps running and the overlay says *MULTIPLAYER ACTIVE — SIMULATION RUNNING*.
+* **Loading Screens** (`scripts/ui/loading_screen.gd`): used for New Match, Restart, Return to Start Menu and planet seed / climate
+  regeneration. Five real stages (planet init → terrain & biomes → forests / ore / weather → faction rosters & economy grid → command base &
+  camera) with frames yielded in between, an eased 0 → 100 % bar, a rotating orbital reticle, fade in / out and 14 rotating tactical tips.
+  Headless runs and `--skip-menu` skip fades and frame waits.
+* **Settings & Controls** (`scripts/ui/settings_panel.gd`, persisted to `user://settings.cfg` via `ConfigFile`, applied live): camera pan speed,
+  zoom sensitivity, Strategic-CRT scanlines, bloom / glow, plus the full hotkey reference.
+
+![Loading screen mid-progress](docs/screenshots/loading_screen.png)
+![Pause menu over a match at 1280x720](docs/screenshots/pause_menu.png)
+![Settings and controls](docs/screenshots/settings.png)
+![HUD at 1280x720: card, build bar and command panel side by side](docs/screenshots/hud_720p.png)
+
+**Skipping the menu** (tests, tools, quick iteration): `godot --path . -- --skip-menu`, or in code `Main.boot_mode = Main.BootMode.MATCH`
+before adding the scene to the tree, or `main.flow.skip_to_match({"faction": 1, "preset": 2, "seed": 99})` (synchronous). The real
+loading sequence is `await main.flow.start_match(config)`; `flow.restart_match()` and `flow.return_to_menu()` use it too. Scenes added
+under a test `SceneTree` script (no `current_scene`) go straight into a match, so headless tests need no changes.
+
 ## Controls
 | Input | Action |
 |---|---|
@@ -114,7 +145,8 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
 | Shift + any order | Queue it after the current order |
 | F1 / F2 / F3 / F4 | Attack / sensor / shield range rings · ALL friendly vs selection (also HUD pills ATK / SEN / SHD / ALL) |
 | Ctrl + LMB | Move order for the selection |
-| Esc / Del | Cancel tool / delete selected structure |
+| Esc | Cancel armed order / placement ➜ close open drawer ➜ Pause Menu (toggle) |
+| Del | Delete selected structure |
 | HUD build tabs | BASIC · ADVANCED · PRODUCTION · LOGISTICS · UNITS · EXPERIMENTALS |
 | HUD world panel | seed / climate preset / terrain & biome under cursor / weather — *Climate >*, *New Seed*, *Weather >*, *Auto* |
 | FACTIONS | Faction inspector (theme, mechanics, shield / climbing summary) with **Factory Type** and **Tier** filters for the exact asymmetric rosters + *Play as this faction* |
@@ -142,6 +174,8 @@ Godot 4.3's dummy renderer prints one harmless `mesh_get_surface_count` error pe
 xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/screenshot.gd -- /tmp/shots
 # only some shots, e.g. the RTS combat + building close-ups:
 xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/screenshot.gd -- /tmp/shots rts_combat buildings_closeup industry_closeup
+# Start Menu / Loading Screen / Pause Menu / Settings / 720p HUD:
+xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/screenshot_ui.gd -- docs/screenshots
 ```
 Dev tools: `tools/terrain_stats.gd` (terrain/biome coverage per preset), `tools/gen_factions_doc.gd` (regenerates
 `docs/FACTIONS.md` from the faction database).
@@ -159,7 +193,8 @@ Dev tools: `tools/terrain_stats.gd` (terrain/biome coverage per preset), `tools/
 project.godot  scenes/main.tscn  shaders/  docs/  tests/  tools/
 scripts/core (scheduler, palette, mesh builder)  planet (sphere, generator, forests, weather)  factions
         units  buildings (adjacency, building_art)  combat (weapons, projectiles)  game (unit commands)
-        resources  defense  net  ui (hud, range rings, order lines, selection marquee)  main.gd
+        resources  defense  net  ui (hud, game_flow, start/pause menus, settings, loading screen, range rings, order lines)  main.gd
+assets/fonts (Rajdhani, SIL OFL)
 ```
 
 ## License

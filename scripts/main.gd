@@ -52,8 +52,73 @@ var player_faction: int = FactionTypes.FactionId.TERRAN_VANGUARD
 @export var planet_preset: int = PlanetGenerator.Preset.TEMPERATE
 
 
+# ---- app lifecycle (Start Menu -> Loading -> match) -----------------------------------------------------
+
+## How `_ready` boots: AUTO = Start Menu when this scene is the project's main scene (F5) and `--skip-menu`
+## is not given, otherwise straight into a match (headless tests, screenshot tools, `--skip-menu`).
+enum BootMode { AUTO, MENU, MATCH }
+var boot_mode: int = BootMode.AUTO
+var flow: GameFlow
+var settings: GameSettings
+var world_ready := false               ## true once a full match world exists (and until it is torn down)
+var crt_rect_material: ShaderMaterial
+var backdrop_planet: Planet            ## Start Menu backdrop (planet + orbiting camera), only while no match exists
+var backdrop_camera: Camera3D
+var _world_nodes: Array[Node] = []     ## everything build_world() created, freed by teardown_world()
+var _backdrop_time := 0.0
+const BACKDROP_DISTANCE := 5800.0
+
+
 func _ready() -> void:
 	_build_environment()
+	settings = GameSettings.new(GameSettings.default_path)
+	settings.load_from_disk()
+	settings.changed.connect(apply_settings)
+	# Persistent app services (survive match restarts): server browser + networking + HUD + flow.
+	browser = ServerBrowser.new()
+	browser.name = "ServerBrowser"
+	add_child(browser)
+	network = NetworkManager.new()
+	network.name = "NetworkManager"
+	network.browser = browser
+	add_child(network)
+	network.command_applied.connect(_on_command_applied)
+	hud = Hud.new()
+	hud.name = "HUD"
+	add_child(hud)
+	hud.setup(self)
+	flow = GameFlow.new()
+	flow.name = "GameFlow"
+	add_child(flow)
+	flow.setup(self)
+	var menu := boot_mode == BootMode.MENU
+	if boot_mode == BootMode.AUTO:
+		var args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+		menu = get_tree().current_scene == self and not ("--skip-menu" in args)
+	if menu:
+		flow.config = flow._normalize({"seed": planet_seed, "preset": planet_preset, "faction": player_faction})
+		flow.boot_to_menu()
+	else:
+		flow.skip_to_match({"seed": planet_seed, "preset": planet_preset, "faction": player_faction})
+
+
+## Build a complete match world synchronously (used by tests / `--skip-menu`; the Loading Screen runs
+## the very same five steps with real frames in between).
+func build_world(cfg: Dictionary = {}) -> void:
+	world_begin(cfg)
+	world_terrain()
+	world_systems()
+	world_populate()
+	world_finish()
+
+
+## Step 1: drop any previous world / backdrop and create the (not yet generated) planet.
+func world_begin(cfg: Dictionary = {}) -> void:
+	teardown_world()
+	teardown_backdrop()
+	planet_seed = int(cfg.get("seed", planet_seed))
+	planet_preset = int(cfg.get("preset", planet_preset))
+	player_faction = clampi(int(cfg.get("faction", player_faction)), 0, FactionDatabase.faction_count() - 1)
 	planet = Planet.new()
 	planet.name = "Planet"
 	planet.planet_seed = planet_seed
@@ -61,71 +126,184 @@ func _ready() -> void:
 	# Deterministic: host and clients derive the same start site + terraforming from the seed.
 	base_dir = planet.find_start_site(BASE_DIR.normalized())
 	planet.add_start_site(base_dir)
+
+
+## Step 2: generate terrain, biomes and forests (the Planet builds its mesh when it enters the tree).
+func world_terrain() -> void:
 	add_child(planet)
-	manager = ResourceManager.new()
-	manager.name = "ResourceManager"
-	add_child(manager)
-	adjacency = AdjacencySystem.new(planet)
-	adjacency.name = "Adjacency"
-	add_child(adjacency)
-	structures = Node3D.new()
-	structures.name = "Structures"
-	add_child(structures)
-	units_root = Node3D.new()
-	units_root.name = "Units"
-	add_child(units_root)
-	browser = ServerBrowser.new()
-	browser.name = "ServerBrowser"
-	add_child(browser)
-	network = NetworkManager.new()
-	network.name = "NetworkManager"
-	network.browser = browser
+	_world_nodes.append(planet)
 	network.planet_radius = planet.radius
 	network.planet_seed = planet.planet_seed
 	network.planet_preset = planet.preset
-	add_child(network)
-	network.command_applied.connect(_on_command_applied)
-	camera = OrbitalCamera.new()
-	camera.name = "Camera"
-	add_child(camera)
+
+
+## Step 3: simulation systems, camera, projectiles, drone swarm and weather.
+func world_systems() -> void:
+	manager = _own(ResourceManager.new(), "ResourceManager")
+	adjacency = AdjacencySystem.new(planet)
+	_own(adjacency, "Adjacency")
+	structures = _own(Node3D.new(), "Structures")
+	units_root = _own(Node3D.new(), "Units")
+	camera = _own(OrbitalCamera.new(), "Camera")
 	camera.current = true
 	camera.setup(planet, base_dir, 150.0)
-	projectiles = ProjectileManager.new()
-	projectiles.name = "Projectiles"
-	add_child(projectiles)
+	camera.enable_input = flow == null or flow.state == GameFlow.State.IN_GAME
+	projectiles = _own(ProjectileManager.new(), "Projectiles")
 	projectiles.setup(planet, manager)
-	populate_world()
-	range_overlay = RangeOverlay.new()
-	range_overlay.name = "RangeOverlay"
-	add_child(range_overlay)
-	range_overlay.setup(self)
-	order_visuals = OrderVisuals.new()
-	order_visuals.name = "OrderVisuals"
-	add_child(order_visuals)
-	order_visuals.setup(self)
 	camera.input_blocked = is_typing
-	swarm = DroneSwarm.new()
-	swarm.name = "DroneSwarm"
-	add_child(swarm)
+	swarm = _own(DroneSwarm.new(), "DroneSwarm")
 	swarm.setup(planet, manager.scheduler, 1024, base_dir)
-	weather = WeatherSystem.new()
-	weather.name = "Weather"
-	add_child(weather)
+	weather = _own(WeatherSystem.new(), "Weather")
 	weather.setup(planet, camera)
+
+
+## Step 4: faction economy grid, base, units, range rings and order lines.
+func world_populate() -> void:
+	populate_world()
+	range_overlay = _own(RangeOverlay.new(), "RangeOverlay")
+	range_overlay.setup(self)
+	order_visuals = _own(OrderVisuals.new(), "OrderVisuals")
+	order_visuals.setup(self)
+
+
+## Step 5: strategic CRT layers, selection overlay, settings, then the match is live.
+func world_finish() -> void:
 	_build_strategic_layers()
 	camera.strategic_mode_changed.connect(_on_strategic_changed)
-	hud = Hud.new()
-	hud.name = "HUD"
-	add_child(hud)
-	hud.setup(self)
 	var sl := CanvasLayer.new()
-	sl.name = "SelectionLayer"
 	sl.layer = 9
-	add_child(sl)
+	_own(sl, "SelectionLayer")
 	selection_overlay = SelectionOverlay.new()
 	selection_overlay.name = "SelectionOverlay"
 	sl.add_child(selection_overlay)
 	selection_overlay.setup(self)
+	world_ready = true
+	apply_settings()
+	hud.on_world_built()
+
+
+func _own(n: Node, node_name: String) -> Node:
+	n.name = node_name
+	add_child(n)
+	_world_nodes.append(n)
+	return n
+
+
+## Free the whole match world and reset every piece of match state (nodes, selection, orders, ids).
+func teardown_world() -> void:
+	var had := world_ready or not _world_nodes.is_empty()
+	world_ready = false
+	Engine.time_scale = 1.0
+	cancel_tools()
+	selected = null
+	selection = []
+	dragging = false
+	_lmb_down = false
+	_pending_double = false
+	order_mode = ""
+	strategic_mode = false
+	last_order_cmd = {}
+	entities = {}
+	_next_id = 1
+	mobile_units.clear()
+	showcase = {}
+	logistics_fleet = {}
+	var fast: bool = flow == null or flow.loading == null or flow.loading.fast
+	for n in _world_nodes:
+		if is_instance_valid(n):
+			remove_child(n)
+			if fast:
+				n.free()
+			else:
+				n.queue_free()
+	_world_nodes.clear()
+	planet = null
+	manager = null
+	adjacency = null
+	camera = null
+	projectiles = null
+	range_overlay = null
+	order_visuals = null
+	selection_overlay = null
+	swarm = null
+	weather = null
+	structures = null
+	units_root = null
+	overlay = null
+	crt_rect = null
+	crt_rect_material = null
+	if had and hud != null:
+		hud.on_world_torn_down()
+
+
+# ---- Start Menu backdrop ------------------------------------------------------------------------------
+
+## Live orbiting planet shown behind the Start Menu (no simulation, no HUD).
+func build_backdrop(seed_value: int, preset: int) -> void:
+	teardown_backdrop()
+	backdrop_planet = Planet.new()
+	backdrop_planet.name = "BackdropPlanet"
+	backdrop_planet.planet_seed = seed_value
+	backdrop_planet.preset = preset
+	add_child(backdrop_planet)
+	backdrop_camera = Camera3D.new()
+	backdrop_camera.name = "BackdropCamera"
+	backdrop_camera.fov = 45.0
+	backdrop_camera.near = 50.0
+	backdrop_camera.far = 40000.0
+	add_child(backdrop_camera)
+	backdrop_camera.current = true
+	_backdrop_time = 0.7
+	_update_backdrop(0.0)
+
+
+func teardown_backdrop() -> void:
+	var fast: bool = flow == null or flow.loading == null or flow.loading.fast
+	for n in [backdrop_camera, backdrop_planet]:
+		if n != null and is_instance_valid(n):
+			remove_child(n)
+			if fast:
+				n.free()
+			else:
+				n.queue_free()
+	backdrop_camera = null
+	backdrop_planet = null
+
+
+## Slow cinematic orbit: azimuth sweeps around the planet while the elevation drifts; the planet sits
+## right of centre so the menu column on the left never hides it.
+func _update_backdrop(delta: float) -> void:
+	if backdrop_camera == null or not is_instance_valid(backdrop_camera):
+		return
+	_backdrop_time += delta
+	var az := _backdrop_time * 0.05 + 0.35
+	var el := 0.32 + 0.12 * sin(_backdrop_time * 0.07)
+	var pos := Vector3(cos(el) * cos(az), sin(el), cos(el) * sin(az)) * BACKDROP_DISTANCE
+	var dir := (-pos).normalized()
+	var right := dir.cross(Vector3.UP).normalized()
+	var target := -right * 1750.0
+	backdrop_camera.look_at_from_position(pos, target, Vector3.UP)
+
+
+## Apply the persisted player settings to whatever exists right now (camera, CRT shader, bloom).
+func apply_settings() -> void:
+	if settings == null:
+		return
+	if camera != null and is_instance_valid(camera):
+		camera.pan_speed_scale = settings.pan_speed
+		camera.zoom_sensitivity = settings.zoom_sensitivity
+	if crt_rect_material != null:
+		crt_rect_material.set_shader_parameter("scanline_strength", CRT_SCANLINES if settings.crt_scanlines else 0.0)
+		crt_rect_material.set_shader_parameter("scanline_density", 1.0)
+	if world_env != null:
+		world_env.glow_enabled = settings.bloom
+
+
+const CRT_SCANLINES := 0.22
+
+
+func has_active_tool() -> bool:
+	return order_mode != "" or placing_type >= 0 or placing_unit != "" or link_mode
 
 
 func _build_environment() -> void:
@@ -175,17 +353,15 @@ func P(east: float, north: float, origin := Vector3.ZERO) -> Vector3:
 
 func _build_strategic_layers() -> void:
 	var ol := CanvasLayer.new()
-	ol.name = "StrategicLayer"
 	ol.layer = 2
-	add_child(ol)
+	_own(ol, "StrategicLayer")
 	overlay = StrategicOverlay.new()
 	overlay.name = "StrategicOverlay"
 	ol.add_child(overlay)
 	overlay.setup(self)
 	var cl := CanvasLayer.new()
-	cl.name = "CrtLayer"
 	cl.layer = 5
-	add_child(cl)
+	_own(cl, "CrtLayer")
 	crt_rect = ColorRect.new()
 	crt_rect.name = "CrtRect"
 	cl.add_child(crt_rect)
@@ -194,6 +370,7 @@ func _build_strategic_layers() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/crt_strategic.gdshader")
 	crt_rect.material = mat
+	crt_rect_material = mat
 	crt_rect.visible = false
 
 
@@ -607,6 +784,8 @@ func request_command(cmd: Dictionary) -> void:
 
 
 func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
+	if not world_ready and cmd.get("type", "") != "faction":
+		return
 	match cmd.get("type", ""):
 		"build":
 			create_building(int(cmd.building), cmd.pos, int(cmd.get("role", -1)))
@@ -616,7 +795,7 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 			if a is BuildingBase and b is BuildingBase:
 				create_link(a, b, int(cmd.get("kind", -1)), int(cmd.get("mode", -1)))
 		"planet":
-			regenerate_planet(int(cmd.seed), int(cmd.preset))
+			flow.regenerate_planet(int(cmd.seed), int(cmd.preset))
 		"faction":
 			player_faction = clampi(int(cmd.faction), 0, FactionDatabase.faction_count() - 1)
 		"order":
@@ -654,6 +833,9 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 # ---- per-frame ---------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if not world_ready:
+		_update_backdrop(delta)
+		return
 	var friendly_units := manager.hostiles_of(1)
 	var hostile_units := manager.hostiles_of(0)
 	for u in mobile_units.duplicate():
@@ -677,6 +859,8 @@ func is_typing() -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not world_ready or (flow != null and flow.state != GameFlow.State.IN_GAME):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if is_typing():
 			return
@@ -687,7 +871,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_4: focus_preset(4)
 			KEY_5: focus_preset(5)
 			KEY_6: focus_preset(6)
-			KEY_ESCAPE: cancel_tools()
 			KEY_DELETE: delete_selected()
 			KEY_A:
 				if has_commandable_selection():
@@ -1049,24 +1232,45 @@ func _on_left_click(screen: Vector2, ctrl: bool, shift := false) -> void:
 ## Rebuild the planet for a new seed / preset (sent as a host-authoritative "planet" command so
 ## every peer regenerates the identical world) and re-seat every entity on the new terrain.
 func regenerate_planet(new_seed: int, new_preset: int) -> void:
+	regen_begin(new_seed, new_preset)
+	regen_terrain()
+	regen_environment()
+	regen_reseat()
+
+
+func regen_begin(new_seed: int, new_preset: int) -> void:
 	planet_seed = new_seed
 	planet_preset = new_preset
-	planet.regenerate(new_seed, new_preset)
+	if network != null:
+		network.planet_seed = new_seed
+		network.planet_preset = new_preset
+
+
+func regen_terrain() -> void:
+	planet.regenerate(planet_seed, planet_preset)
 	if strategic_mode:
 		planet.set_strategic(true)
+
+
+## Resource deposits sit on the new surface and the weather follows the new climate preset.
+func regen_environment() -> void:
+	for n in manager.resource_nodes:
+		if is_instance_valid(n):
+			n.position = planet.snap_to_surface(n.position)
+	weather.auto_mode = true
+	weather.apply_preset_default()
+
+
+## Units, logistics links and adjacency bonuses are re-seated onto the new terrain.
+func regen_reseat() -> void:
 	for u in get_tree().get_nodes_in_group("units"):
 		if u is UnitBase and u.planet == planet:
 			u.position = planet.snap_to_surface(u.position, u.surface_offset())
 			u.orient_up()
-	for n in manager.resource_nodes:
-		if is_instance_valid(n):
-			n.position = planet.snap_to_surface(n.position)
 	for l in manager.links:
 		if is_instance_valid(l):
 			l.rebuild_visuals()
 	adjacency.recalculate()
-	weather.auto_mode = true
-	weather.apply_preset_default()
 
 
 func set_player_faction(id: int) -> void:
