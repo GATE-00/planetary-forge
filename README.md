@@ -127,7 +127,24 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
   a modest **internal storage** (storage depots hold 500). A producing or under-construction building below **25%** posts an
   **URGENT** request; the dispatcher always serves URGENT first (lowest fill, then oldest), then normal top-ups (<75%), then haul jobs.
   The HUD inspector shows storage bars, `URGENT` / `STALLED` badges, assisting constructors and assigned logistics units.
-  *(The older long-range LogisticsLink routes still run alongside as the inter-site supply lines.)*
+  **There are no automatic stream routes any more** — 100% of ore / metal / alloy movement is physical carriers.
+* **Truck-built roads** (`scripts/resources/road_network.gd`) — Haul Trucks pave a dark-slate armored road (cyan edge lines, amber
+  centre dashes) behind themselves wherever the ground is unpaved, paying **4 energy per 5 m segment** from the grid's surplus energy
+  bank (no energy → no road; the truck keeps driving off-road). **Every ground unit of every faction moves 2.5× faster on roads**, and
+  ground units / trucks follow a road-aware A* (road edges cost distance / 2.5) so they detour onto a paved corridor whenever it is faster.
+* **Ironclad rail + station bay trains** (`scripts/resources/rail_network.gd`) — rail tracks are laid between facilities (LOGISTICS tab →
+  **Lay Rail (Ore)**) and cost **unrefined metal (raw ore)**, 2 ore per 8 m — never refined metal; without enough ore the track is refused.
+  Trains are **not buildable units**: each Ironclad **Logistics Station** has **Train Bays (1–6, strictly 1 train per bay)** and
+  **Train Cars (1–6)**; each train renders 1 locomotive + N articulated freight cars and carries 15 × N cargo. Trains route along the
+  laid track graph and flag `NO RAIL LINK` (direct fallback) when a target is not connected. Select a station for
+  `+ Add Train Bay` / `+ Add Train Car`.
+* **2× constructor storage** — Ironclad (train faction) and Helios (Monolith faction) Commanders carry 240 metal / 80 alloy and
+  Engineers 120 / 40 (Terran / Zephyr: 120 / 40 and 60 / 20). The selection panel shows `Cargo: X/Y Metal, A/B Alloy`.
+* **Dedicated METAL SUPPLY carriers** — `LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY` units (Metal Supply Truck / Airship / Skiff,
+  even-numbered Ironclad bay trains) only take raw-ore and refined-metal jobs (never alloy) and still obey the `<25%` URGENT rule.
+  Starting depots field 2 GENERAL + 2 METAL SUPPLY carriers; the inspector tags each `[GENERAL]` / `[METAL SUPPLY]`.
+
+![Truck-laid roads with tanks on them + Ironclad Logistics Station bay train on rail](docs/screenshots/roads_and_trains.png)
 
 ## Start Menu, Pause Menu & Loading Screens
 The game boots (F5) into the **Start Menu** over a live, slowly orbiting 42 km² planet (starfield + atmosphere, no HUD, no

@@ -146,4 +146,7 @@ static func units() -> Array:
 		_u("zc_dep4_stratus_freight_zeppelin", "Stratus Freight Zeppelin", 4, A, DEP, UR.LOGISTICS_CARRIER, 360, 220, 8550, "Logistics - 12 metal per trip", {"carrier_mode": LM.AIRSHIP_ROUTE, "carrier_capacity": 12}),
 	# --- DEP T5 ---
 		_u("zc_dep5_jetstream_mega_airship", "Jetstream Mega-Airship", 5, A, DEP, UR.LOGISTICS_CARRIER, 1450, 1000, 36700, "Logistics - 24 metal per trip", {"carrier_mode": LM.AIRSHIP_ROUTE, "carrier_capacity": 24}),
+	# --- DEP: dedicated METAL SUPPLY carriers (raw ore + refined metal only) ---
+		_u("zc_dep1_metal_supply_airship", "Metal Supply Airship", 1, A, DEP, UR.LOGISTICS_CARRIER, 25, 0, 400, "Metal supply - ore + refined metal only", {"carrier_mode": LM.AIRSHIP_ROUTE, "carrier_capacity": 2, "logistics_specialty": "metal_supply"}),
+		_u("zc_dep3_ore_cloudbarge", "Ore Cloudbarge", 3, A, DEP, UR.LOGISTICS_CARRIER, 150, 50, 2900, "Metal supply - bulk ore airship", {"carrier_mode": LM.AIRSHIP_ROUTE, "carrier_capacity": 7, "logistics_specialty": "metal_supply"}),
 	]

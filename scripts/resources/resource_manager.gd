@@ -1,11 +1,12 @@
 class_name ResourceManager
 extends Node
-## Drives the economy: energy grid, building ticks, logistics links (parallel packet
-## progression through SimScheduler) and shield-dome damage routing.
+## Drives the economy: energy grid (+ a small surplus energy bank that funds truck-built roads),
+## physical logistics units (LogisticsNetwork), building ticks and shield-dome damage routing.
+## There are NO automatic stream routes: every unit of ore / metal / alloy is carried by a truck,
+## airship, hover skiff or station-owned bay train.
 
 var scheduler := SimScheduler.new()
 var buildings: Array = []
-var links: Array = []
 var resource_nodes: Array = []
 var auto_step := true
 var energy_supply := 0.0
@@ -13,6 +14,11 @@ var energy_demand := 0.0
 var energy_satisfaction := 1.0
 ## LogisticsNetwork dispatching physical logistics units (set by main / tests).
 var logistics: Node = null
+var road_network: Node = null
+var rail_network: Node = null
+## Surplus energy bank (grid supply - demand accumulates here) used for road laying.
+const ENERGY_BANK_CAP := 400.0
+var energy_stored := 60.0
 
 
 func register_building(b: BuildingBase) -> void:
@@ -26,26 +32,12 @@ func register_building(b: BuildingBase) -> void:
 
 func unregister_building(b: BuildingBase) -> void:
 	buildings.erase(b)
-	for l in links.duplicate():
-		if l.from_b == b or l.to_b == b:
-			remove_link(l)
 	if b.manager == self:
 		b.manager = null
 
 
 func register_unit(u: UnitBase) -> void:
 	u.damage_filter = Callable(self, "_route_damage")
-
-
-func register_link(l: LogisticsLink) -> void:
-	if l not in links:
-		links.append(l)
-
-
-func remove_link(l: LogisticsLink) -> void:
-	links.erase(l)
-	if is_instance_valid(l):
-		l.queue_free()
 
 
 func register_resource_node(n: ResourceNode) -> void:
@@ -103,22 +95,52 @@ func step(dt: float) -> void:
 	for b in buildings.duplicate():
 		if is_instance_valid(b) and not b.is_under_construction:
 			b.sim_tick(dt)
-	# 3. Logistics: spawn packets, advance ALL packets in one parallel batch, deliver.
-	var all_prog := PackedFloat32Array()
-	var all_rate := PackedFloat32Array()
-	var offsets: Array[int] = []
-	for l in links:
-		l.spawn_tick(dt)
-		offsets.append(all_prog.size())
-		all_prog.append_array(l.progress)
-		var r: float = l.progress_rate()
-		for _i in l.progress.size():
-			all_rate.append(r)
-	if all_prog.size() > 0:
-		var out := scheduler.progress_batch(all_prog, all_rate, dt)
-		for i in links.size():
-			var n: int = links[i].progress.size()
-			links[i].commit(out.slice(offsets[i], offsets[i] + n))
+	# 3. Bank the energy surplus (funds truck-built roads).
+	energy_stored = clampf(energy_stored + maxf(0.0, energy_supply - energy_demand) * dt, 0.0, ENERGY_BANK_CAP)
+
+
+## Spend banked grid energy (roads). Fails with no power at all or an empty bank.
+func try_spend_energy(amount: float) -> bool:
+	if energy_supply <= 0.0 or energy_satisfaction <= 0.0 or energy_stored + 1e-6 < amount:
+		return false
+	energy_stored -= amount
+	return true
+
+
+## Raw ore (unrefined metal) held by storage depots and extractor outputs.
+func ore_available() -> float:
+	var s := 0.0
+	for b in buildings:
+		if is_instance_valid(b) and not b.is_under_construction and (b is MassStorage or b is MassExtractor):
+			s += b.output.get(ResourceTypes.Kind.RAW_METAL_ORE, 0.0)
+	return s
+
+
+## Draw raw ore (never refined metal) from storages first, then extractors. Returns the amount paid.
+func spend_ore(amount: float) -> float:
+	return spend_kind(ResourceTypes.Kind.RAW_METAL_ORE, amount)
+
+
+func kind_available(kind: int) -> float:
+	var s := 0.0
+	for b in buildings:
+		if is_instance_valid(b) and not b.is_under_construction and (b is MassStorage or b is MassExtractor):
+			s += b.output.get(kind, 0.0)
+	return s
+
+
+func spend_kind(kind: int, amount: float) -> float:
+	var need := amount
+	var srcs := buildings.filter(func(b): return is_instance_valid(b) and not b.is_under_construction and b is MassStorage)
+	srcs.append_array(buildings.filter(func(b): return is_instance_valid(b) and not b.is_under_construction and b is MassExtractor))
+	for b in srcs:
+		if need <= 1e-6:
+			break
+		var have: float = b.output.get(kind, 0.0)
+		var take := minf(have, need)
+		b.output[kind] = have - take
+		need -= take
+	return amount - need
 
 
 ## Aggregated stock across all buildings, keyed by ResourceTypes.Kind.

@@ -96,7 +96,7 @@ Each building stores itemised `adjacency_details` for the inspector. Links are d
 Full detail in [ECONOMY.md](ECONOMY.md). `ResourceTypes`: `RAW_METAL_ORE`, `REFINED_METAL`, `ALLOY_COMPONENTS`, `ENERGY`.
 
 `ResourceNode` (land / offshore metal deposit, energy vent) → `MassExtractor` (T1/T2/T3, offshore platforms) →
-`MassStorage` → `LogisticsLink` in the faction's `LogisticsMode` (**truck route**, **cargo airship**, **rail + freight train**)
+`MassStorage` → physical carriers in the faction's `LogisticsMode` (**truck route**, **cargo airship**, **rail + freight train**)
 → `ProcessorBuilding` (Smelter: ore → refined metal) → `ComponentFabricator` (metal → alloy components) →
 `FactoryBuilding` with a `FactoryRole` (BARRACKS / VEHICLE_FACTORY / AIRFIELD / SHIPYARD / LOGISTICS_DEPOT).
 
@@ -111,7 +111,7 @@ mobile shields at T1-T5; Syndicate only T3 + a stationary-only T5; Zephyr light 
 `UnitBase.apply_unit_def()` configures spawned units and `is_shield_active(is_moving)` gates stationary-only shields.
 
 Helios skips routes: `AllInOneMetalFacility` (Monolith) extracts, refines, fabricates and stores in one building and
-hands off to adjacent factories. Route validity is terrain-aware (`LogisticsLink.is_route_valid`: ground modes sample
+hands off to adjacent factories. Route validity is terrain-aware (`RailNetwork.ground_path_clear`: ground modes sample
 the great-circle path and reject mountains/sea; airships fly above the tallest terrain).
 
 `ResourceManager.step(dt)`: energy grid → building ticks → dispatch carriers → **one parallel batch advances every

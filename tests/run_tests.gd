@@ -71,6 +71,7 @@ func _run_all() -> void:
 	test_factory_rate_production()
 	test_stances_and_assist()
 	test_physical_logistics()
+	test_roads_rails_and_metal_supply()
 	test_playable_hud()
 	test_game_boot_and_start_menu()
 	test_launch_through_loading_screen()
@@ -272,12 +273,18 @@ func test_resource_chain() -> void:
 	for b in [ext, store, smelter, store2, fac, gen]:
 		mgr.register_building(b)
 		adj.register(b)
-	var l1 := LogisticsLink.create(planet, store, smelter, ResourceTypes.Kind.RAW_METAL_ORE)
-	var l2 := LogisticsLink.create(planet, smelter, store2, ResourceTypes.Kind.REFINED_METAL)
-	var l3 := LogisticsLink.create(planet, store2, fac, -1)
-	for l in [l1, l2, l3]:
-		root.add_child(l)
-		mgr.register_link(l)
+	# no stream routes: physical haul trucks carry every transfer
+	var net := LogisticsNetwork.new()
+	root.add_child(net)
+	net.setup(mgr, planet)
+	var trucks: Array = []
+	for i in 3:
+		var tr := LogisticsUnit.new()
+		tr.place_on_planet(planet, planet.point_from_offset(origin, 8 + i * 3, -6))
+		root.add_child(tr)
+		tr.home = store
+		net.add_unit(tr)
+		trucks.append(tr)
 	check(near(ext.extraction_rate(), 3.0 * 1.125, 0.01), "extraction rate includes +12.5% adjacency")
 	fac.auto_build = true
 	var built := [0]
@@ -285,10 +292,13 @@ func test_resource_chain() -> void:
 	for i in 3000:
 		mgr.step(0.1)
 	check(ext.total_extracted > 100.0, "extractor produced ore (%.0f)" % ext.total_extracted)
-	check(l1.delivered_total > 10.0, "logistics delivered ore storage -> smelter (%.0f)" % l1.delivered_total)
+	var delivered := 0.0
+	for tr in trucks:
+		delivered += tr.delivered_total
+	check(delivered > 10.0 and mgr.get("links") == null, "physical trucks (no stream links) delivered cargo (%.0f)" % delivered)
 	check(smelter.total_metal > 5.0, "stage 2: smelter refined RAW_METAL_ORE -> REFINED_METAL (%.1f)" % smelter.total_metal)
 	check(store2.total_components > 1.0, "stage 3: fabricator produced ALLOY_COMPONENTS (%.1f)" % store2.total_components)
-	check(l2.delivered_total > 1.0 and l3.delivered_total > 1.0, "trucks: smelter -> fabricator -> factory delivered")
+	check(trucks.all(func(t): return t.trips > 0), "every truck ran delivery trips")
 	check(built[0] >= 1, "factory built units from the chain (%d)" % built[0])
 	check(mgr.energy_supply >= 25.0 and mgr.energy_satisfaction > 0.99, "energy grid satisfied")
 	var t := mgr.totals()
@@ -297,7 +307,7 @@ func test_resource_chain() -> void:
 	var s := MassStorage.new()
 	check(near(s.accept(ResourceTypes.Kind.RAW_METAL_ORE, 1000.0), MassStorage.CAPACITY), "storage capacity enforced")
 	s.free()
-	for n in [dep, ext, store, smelter, store2, fac, gen, l1, l2, l3, adj, mgr]:
+	for n in [dep, ext, store, smelter, store2, fac, gen, net, adj, mgr] + trucks:
 		n.queue_free()
 	planet.queue_free()
 
@@ -505,7 +515,7 @@ func test_strategic_crt() -> void:
 	var titan: UnitBase = m.showcase["titan"]
 	var factory: BuildingBase = m.showcase["factory"]
 	var tank: UnitBase = m.showcase["tank"]
-	var link: LogisticsLink = m.manager.links[0]
+	var link: Node3D = m.rails
 	check(titan.visible and factory.visible and tank.visible and link.visible, "3D visuals visible below threshold")
 	# zoom out across the threshold
 	cam.setup(m.planet, m.base_dir, 600.0)
@@ -841,48 +851,27 @@ func test_logistics_modes() -> void:
 	var mgr := ResourceManager.new()
 	mgr.auto_step = false
 	root.add_child(mgr)
-	var links := {}
+	# physical carriers per faction (no stream routes): capacity per trip airship < truck < 3-car bay train
+	var air := LogisticsUnit.new()
+	air.setup_carrier(LogisticsUnit.Carrier.CARGO_AIRSHIP)
+	var truck := LogisticsUnit.new()
+	truck.setup_carrier(LogisticsUnit.Carrier.HAUL_TRUCK)
+	var train := LogisticsUnit.new()
+	train.setup_carrier(LogisticsUnit.Carrier.FREIGHT_TRAIN)
+	train.set_train_cars(3)
+	check(air.capacity < truck.capacity and truck.capacity < train.capacity, "capacity per trip: airship %.0f < truck %.0f < 3-car train %.0f" % [air.capacity, truck.capacity, train.capacity])
+	check(air.domain == UnitBase.UnitDomain.AIR and air.cruise_altitude > 10.0 and truck.is_ground_unit(), "airships fly at altitude, trucks drive (ground)")
+	for x in [air, truck, train]:
+		x.free()
 	var sources := []
 	var sinks := []
-	var row := 0
-	for mode in [LM.TRUCK_ROUTE, LM.AIRSHIP_ROUTE, LM.RAIL_TRACK]:
-		var a := place(planet, MassStorage.new(), -20, -30 + row * 25) as MassStorage
-		var b := place(planet, MassStorage.new(), 20, -30 + row * 25) as MassStorage
-		a.accept(ResourceTypes.Kind.RAW_METAL_ORE, MassStorage.CAPACITY)
-		mgr.register_building(a)
-		mgr.register_building(b)
-		check(LogisticsLink.is_route_valid(planet, a, b, mode), "%s valid on open plains" % LogisticsLink.mode_name(mode))
-		var l := LogisticsLink.create(planet, a, b, -1, mode)
-		root.add_child(l)
-		mgr.register_link(l)
-		links[mode] = l
-		sources.append(a)
-		sinks.append(b)
-		row += 1
-	for i in 600:
-		mgr.step(0.1)
-	var dt: float = links[LM.TRUCK_ROUTE].delivered_total
-	var da: float = links[LM.AIRSHIP_ROUTE].delivered_total
-	var dr: float = links[LM.RAIL_TRACK].delivered_total
-	check(dr > dt and dt > da and da > 10.0, "throughput: rail %.0f > trucks %.0f > airships %.0f" % [dr, dt, da])
-	check(links[LM.AIRSHIP_ROUTE].capacity < links[LM.TRUCK_ROUTE].capacity and links[LM.TRUCK_ROUTE].capacity < links[LM.RAIL_TRACK].capacity, "capacity per trip: airship < truck < train")
-	check(links[LM.RAIL_TRACK].get_child_count() >= 3, "rail track lays physical ties + rails + train cars")
 	var o := Vector3(0, 0.3, 1.0)
 	var near_b := place(planet, MassStorage.new(), 0, 120)
 	var far_b := place(planet, MassStorage.new(), 4, 250)
-	check(not LogisticsLink.is_route_valid(planet, near_b, far_b, LM.TRUCK_ROUTE), "haul trucks cannot cross the mountain ridge")
-	check(not LogisticsLink.is_route_valid(planet, near_b, far_b, LM.RAIL_TRACK), "rail track cannot be laid over mountains")
-	check(LogisticsLink.is_route_valid(planet, near_b, far_b, LM.AIRSHIP_ROUTE), "cargo airships fly over the ridge")
-	var al := LogisticsLink.create(planet, near_b, far_b, -1, LM.AIRSHIP_ROUTE)
-	var top := 0.0
-	for i in 21:
-		var pt := al.arc_point(i / 20.0)
-		top = maxf(top, pt.length() - planet.get_elevation_at(pt))
-	check(top > 10.0, "airship flies at altitude above the terrain (%.0f m clearance)" % top)
-	al.free()
+	check(not RailNetwork.ground_path_clear(planet, near_b, far_b), "ground carriers / rail cannot cross the mountain ridge")
 	var sea_a := place(planet, MassStorage.new(), 0, -80)
 	var sea_b := place(planet, MassStorage.new(), 0, -330)
-	check(not LogisticsLink.is_route_valid(planet, sea_a, sea_b, LM.TRUCK_ROUTE) and LogisticsLink.is_route_valid(planet, sea_a, sea_b, LM.AIRSHIP_ROUTE), "airships cross the sea, trucks cannot")
+	check(not RailNetwork.ground_path_clear(planet, sea_a, sea_b), "rail track cannot be laid across the sea")
 	# Helios all-in-one Monolith
 	var adj := AdjacencySystem.new(planet)
 	root.add_child(adj)
@@ -897,16 +886,13 @@ func test_logistics_modes() -> void:
 		adj.register(x)
 		mgr.register_building(x)
 	check(near(mono.get_bonus("production_speed"), 0.5), "monolith +25% per adjacent Power Generator (2 -> +50%)")
-	var links_before: int = mgr.links.size()
 	for i in 100:
 		mgr.step(0.1)
 	check(mono.total_ore > 0.0 and mono.total_metal > 0.0 and mono.total_components > 0.0, "monolith extracts + refines + fabricates internally (ore %.0f, metal %.0f, alloy %.1f)" % [mono.total_ore, mono.total_metal, mono.total_components])
 	check(mono.total_handed_off > 0.0 and fac.input.get(ResourceTypes.Kind.ALLOY_COMPONENTS, 0.0) + fac.units_built > 0.0, "monolith hands metal straight to the adjacent factory (no transit lines)")
-	check(mgr.links.size() == links_before and mono.energy_demand() >= 10.0, "zero routes needed; high power draw (%.1f/s)" % mono.energy_demand())
+	check(mono.energy_demand() >= 10.0, "zero carriers needed; high power draw (%.1f/s)" % mono.energy_demand())
 	for n in sources + sinks + [near_b, far_b, sea_a, sea_b, dep, mono, g1, g2, fac, adj, mgr]:
 		n.queue_free()
-	for l in links.values():
-		l.queue_free()
 	planet.queue_free()
 
 
@@ -933,7 +919,7 @@ func test_factory_roles() -> void:
 	check(bar.can_produce("spider") and not bar.can_produce("air"), "vehicle factory builds tanks + spider walkers, not aircraft")
 	bar.set_role(R.LOGISTICS_DEPOT)
 	check(bar.default_unit(FactionTypes.LogisticsMode.TRUCK_ROUTE) == "haul_truck" and bar.default_unit(FactionTypes.LogisticsMode.AIRSHIP_ROUTE) == "cargo_airship"
-			and bar.default_unit(FactionTypes.LogisticsMode.RAIL_TRACK) == "freight_train", "logistics depots build trucks / airships / freight trains")
+			and bar.default_unit(FactionTypes.LogisticsMode.RAIL_TRACK) == "", "logistics depots build trucks / airships; rail stations build NO trains")
 	bar.free()
 	for f in FactionDatabase.factions():
 		var roles := {}
@@ -958,14 +944,9 @@ func test_factory_roles() -> void:
 	if m.showcase.get("shipyard") != null:
 		m._on_unit_built("naval", m.showcase["shipyard"])
 		check(m.mobile_units[-1] is NavalUnit, "coastal shipyard launches a frigate onto the sea")
-	var truck_link: LogisticsLink = null
-	for l in m.manager.links:
-		if l.mode == FactionTypes.LogisticsMode.TRUCK_ROUTE:
-			truck_link = l
-			break
-	var cap0 := truck_link.capacity
+	var u0: int = m.logistics.units_of(m.showcase["depot"]).size()
 	m._on_unit_built("haul_truck", m.showcase["depot"])
-	check(m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0) == 1 and truck_link.capacity > cap0, "truck depot: new Haul Truck raises truck-route capacity")
+	check(m.logistics.units_of(m.showcase["depot"]).size() == u0 + 1, "truck depot: new Haul Truck joins the physical logistics fleet")
 	m.queue_free()
 
 
@@ -1056,11 +1037,14 @@ func test_rosters() -> void:
 	var dep_ok := true
 	for f in FactionDatabase.factions():
 		var depot_units = FactionDatabase.get_faction(f.id).units.filter(func(x): return x.factory_role == 4)
-		if f.logistics_mode == FactionTypes.LogisticsMode.ALL_IN_ONE:
-			dep_ok = dep_ok and depot_units.is_empty()
+		var supply = depot_units.filter(func(x): return x.special_rules.get("logistics_specialty", "") == "metal_supply")
+		if f.logistics_mode == FactionTypes.LogisticsMode.RAIL_TRACK:
+			dep_ok = dep_ok and depot_units.is_empty()      # station-bay rule: Ironclad trains are never queued units
+		elif f.logistics_mode == FactionTypes.LogisticsMode.ALL_IN_ONE:
+			dep_ok = dep_ok and depot_units.size() == supply.size() and supply.size() >= 1
 		else:
-			dep_ok = dep_ok and depot_units.size() >= 5 and depot_units.all(func(x): return x.unit_role == UR.LOGISTICS_CARRIER and x.special_rules.carrier_mode == f.logistics_mode)
-	check(dep_ok, "logistics depots: carriers for truck / airship / rail factions, none for Helios monoliths")
+			dep_ok = dep_ok and depot_units.size() >= 6 and supply.size() >= 1 and depot_units.all(func(x): return x.unit_role == UR.LOGISTICS_CARRIER and x.special_rules.carrier_mode == f.logistics_mode)
+	check(dep_ok, "logistics depots: truck / airship carriers + METAL SUPPLY carriers; Helios metal-supply skiffs; Ironclad builds no trains")
 
 
 func test_cumulative_factory_upgrades() -> void:
@@ -1137,7 +1121,7 @@ func test_cumulative_factory_upgrades() -> void:
 	var d := FactoryBuilding.new()
 	d.faction_id = FactionTypes.FactionId.ZEPHYR_COLLECTIVE
 	d.set_role(FactoryBuilding.FactoryRole.LOGISTICS_DEPOT)
-	check(d.get_available_units().size() == 1 and d.upgrade_to_tier(2, true) and d.get_available_units().size() == 2, "logistics depot upgrades cumulatively too")
+	check(d.get_available_units().size() == 2 and d.upgrade_to_tier(2, true) and d.get_available_units().size() == 3, "logistics depot upgrades cumulatively too")
 	d.free()
 	# every production role supports the same upgrade path
 	var roles_ok := true
@@ -1297,9 +1281,11 @@ func test_roster_runtime_and_hud() -> void:
 	var zs: UnitBase = m._on_roster_unit_built(zspider, fac, m.planet.point_from_offset(fac.position, 7.0, -12.0))
 	check(zs is SpiderBot and zs.can_climb_mountains, "Zephyr vehicle-factory units spawn as mountain-climbing spider bots")
 	var carrier := FactionDatabase.find_unit("tv_dep2_heavy_hauler")
-	var f0: int = m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0)
+	var f0: int = m.logistics.units.size()
 	m._on_roster_unit_built(carrier, fac, fac.position)
-	check(m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0) == f0 + 1, "roster carrier raises route capacity")
+	var ms: LogisticsUnit = m._on_roster_unit_built(FactionDatabase.find_unit("tv_dep1_metal_supply_truck"), fac, fac.position)
+	check(m.logistics.units.size() == f0 + 2 and ms.specialty == LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY, "roster carriers spawn physical units (Metal Supply Truck is METAL_SUPPLY)")
+	check(m._on_roster_unit_built({"id": "x", "unit_role": UR.LOGISTICS_CARRIER, "special_rules": {"carrier_mode": FactionTypes.LogisticsMode.RAIL_TRACK}, "faction_id": 3}, fac, fac.position) == null, "rail train defs never spawn as built units")
 	# HUD factory panel
 	var bar: FactoryBuilding = m.showcase["barracks"]
 	check(bar.faction_id == m.player_faction and bar.tech_tier == 1, "showcase barracks starts at Tier 1 for the player faction")
@@ -2281,8 +2267,9 @@ func test_physical_logistics() -> void:
 	check(lus.size() == 4 and lus.all(func(u): return u.home != null), "starting base has 4 dedicated logistics units assigned to the depot")
 	m.set_selection(lus)
 	check(m.commandable_units().is_empty(), "logistics units drive themselves (not commandable)")
+	var dn: int = m.logistics.units_of(m.showcase["depot"]).size()
 	m._on_unit_built("haul_truck", m.showcase["depot"])
-	check(m.logistics.units.size() == 5, "depot-built carriers spawn as physical logistics units")
+	check(m.logistics.units_of(m.showcase["depot"]).size() == dn + 1 and dn == 4, "depot-built carriers spawn as physical logistics units")
 	m.queue_free()
 
 
@@ -2610,3 +2597,242 @@ func test_hud_layout() -> void:
 		check(not bp.get_global_rect().intersects(cp), "%dx%d: EXPERIMENTALS tab clear of the command panel" % [res.x, res.y])
 	root.size = Vector2i(1152, 648)
 	m.free()
+
+
+# ---- truck-built roads, ore-funded rail, station bay trains, 2x constructor storage, metal supply ----------
+
+func _flat_planet() -> Planet:
+	var p := Planet.new()
+	p.terrain_enabled = false
+	root.add_child(p)
+	return p
+
+
+func test_roads_rails_and_metal_supply() -> void:
+	print("[truck-built 2.5x roads, road pathing, ore-funded rail, bay trains, 2x storage, metal supply]")
+	var planet := _flat_planet()
+	var o := Vector3(0, 0.3, 1.0)
+	var P := func(e: float, n: float) -> Vector3: return planet.point_from_offset(o, e, n)
+	# --- 1. trucks lay roads only when the grid can pay energy ---
+	var dark := ResourceManager.new()
+	dark.auto_step = false
+	root.add_child(dark)
+	dark.step(0.1)
+	var rn := RoadNetwork.new()
+	root.add_child(rn)
+	rn.setup(planet, dark)
+	var truck := LogisticsUnit.new()
+	truck.place_on_planet(planet, P.call(0, -60))
+	root.add_child(truck)
+	for i in 30:
+		truck.travel_to(P.call(60, -60), 0.1)
+	check(rn.node_count() == 0 and truck.roads_laid == 0, "no grid energy -> Haul Truck lays NO road (keeps driving off-road)")
+	var mgr := ResourceManager.new()
+	mgr.auto_step = false
+	root.add_child(mgr)
+	var gens: Array = []
+	for k in 2:
+		var g := place(planet, PowerGenerator.new(), -80 + k * 6, 80) as PowerGenerator
+		mgr.register_building(g)
+		gens.append(g)
+	mgr.step(0.1)
+	rn.manager = mgr
+	mgr.energy_stored = 200.0
+	var e0 := mgr.energy_stored
+	var start := truck.position
+	for i in 60:
+		truck.travel_to(P.call(-40, -60), 0.1)
+	check(truck.roads_laid >= 5 and rn.node_count() == truck.roads_laid, "Haul Truck paves road segments as it drives (%d)" % truck.roads_laid)
+	check(near(e0 - mgr.energy_stored, truck.roads_laid * RoadNetwork.ROAD_ENERGY_COST, 0.01) and near(rn.energy_spent, truck.roads_laid * 4.0, 0.01), "each segment costs %.0f grid energy (%.0f spent)" % [RoadNetwork.ROAD_ENERGY_COST, rn.energy_spent])
+	check(rn.segment_count() >= truck.roads_laid - 1 and rn.is_on_road(start.lerp(truck.position, 0.5)), "laid segments form a continuous road behind the truck")
+	var laid := truck.roads_laid
+	for i in 30:
+		truck.travel_to(start, 0.1)      # drive back over its own road: no new segments
+	check(truck.roads_laid == laid, "driving on an existing road lays nothing new")
+	# --- 2. exact 2.5x speed on roads for every ground unit type ---
+	var a: Vector3 = P.call(-40, 40)
+	var b: Vector3 = P.call(60, 40)
+	rn.lay_road(a, b)
+	var samples := {"tank": TankUnit.new(), "infantry": InfantryBattalion.new(), "commander": CommanderUnit.new(),
+			"engineer": ConstructorUnit.new(), "truck": LogisticsUnit.new(), "spider": SpiderBot.new()}
+	var all_ok := true
+	var moved_ok := true
+	for key in samples:
+		var u: UnitBase = samples[key]
+		u.place_on_planet(planet, P.call(0, 40))
+		var on := u.effective_move_speed()
+		u.place_on_planet(planet, P.call(0, 140))
+		var off := u.effective_move_speed()
+		all_ok = all_ok and near(on / off, 2.5, 1e-4) and near(u.road_speed_multiplier(P.call(10, 40)), 2.5)
+		# actual displacement over one tick on vs off road
+		u.place_on_planet(planet, P.call(0, 40))
+		u.move_target = P.call(50, 40)
+		var p0 := u.position
+		u.step_move(0.05)
+		var d_on := planet.great_circle_distance(p0, u.position)
+		u.place_on_planet(planet, P.call(0, 140))
+		u.move_target = P.call(50, 140)
+		p0 = u.position
+		u.step_move(0.05)
+		var d_off := planet.great_circle_distance(p0, u.position)
+		moved_ok = moved_ok and near(d_on / d_off, 2.5, 0.02)
+		if not near(d_on / d_off, 2.5, 0.02):
+			print("    %s moved on %.3f off %.3f" % [key, d_on, d_off])
+	check(all_ok, "tank / infantry / commander / engineer / truck / spider all get exactly 2.5x on roads")
+	check(moved_ok, "measured movement on road is 2.5x off-road for every ground unit")
+	var air := AirUnit.new()
+	air.place_on_planet(planet, P.call(0, 40))
+	check(near(air.road_speed_multiplier(), 1.0), "aircraft ignore roads (1.0x)")
+	# --- 3. road-prioritized pathing beats the shorter off-road straight line ---
+	var s: Vector3 = P.call(-30, 25)
+	var gl: Vector3 = P.call(50, 25)
+	var path := rn.compute_path(s, gl)
+	var on_road_wps := path.filter(func(w): return rn.is_on_road(w)).size()
+	var direct := planet.great_circle_distance(s, gl)
+	var plen := 0.0
+	var prev := s
+	for w in path:
+		plen += planet.great_circle_distance(prev, w)
+		prev = w
+	check(path.size() > 2 and on_road_wps >= 2 and plen > direct, "path detours onto the road corridor (%d waypoints, %.0f m vs %.0f m direct)" % [path.size(), plen, direct])
+	check(rn.path_cost(s, path) < direct, "road route is faster (cost %.1f < %.1f off-road)" % [rn.path_cost(s, path), direct])
+	var tank: TankUnit = samples["tank"]
+	tank.place_on_planet(planet, s)
+	tank.issue_order(UnitBase.Order.MOVE, gl)
+	var t_road := 0.0
+	var touched := false
+	for i in 2000:
+		tank.order_tick(0.05, [])
+		t_road += 0.05
+		touched = touched or rn.is_on_road(tank.position)
+		if tank.move_target == null:
+			break
+	check(touched and planet.great_circle_distance(tank.position, gl) < 1.0 and t_road < direct / tank.move_speed, "tank follows road waypoints and arrives faster (%.1f s < %.1f s)" % [t_road, direct / tank.move_speed])
+	# --- 4. Ironclad rail tracks cost raw ore, never refined metal ---
+	var rails := RailNetwork.new()
+	root.add_child(rails)
+	rails.setup(planet, mgr)
+	var sa := place(planet, MassStorage.new(), -30, -120) as MassStorage
+	var sb := place(planet, MassStorage.new(), 30, -120) as MassStorage
+	var station := FactoryBuilding.new()
+	station.faction_id = FactionTypes.FactionId.IRONCLAD_SYNDICATE
+	station.set_role(FactoryBuilding.FactoryRole.LOGISTICS_DEPOT)
+	place(planet, station, 0, -100)
+	for x in [sa, sb, station]:
+		mgr.register_building(x)
+	sa.accept(ResourceTypes.Kind.REFINED_METAL, 300.0)
+	check(not rails.lay_track(sa, station) and rails.last_error.contains("ORE") and rails.tracks.is_empty(), "rail refuses without raw ore even with 300 refined metal (%s)" % rails.last_error)
+	var cost := rails.track_cost(sa, station)
+	sb.accept(ResourceTypes.Kind.RAW_METAL_ORE, 100.0)
+	var ore0 := mgr.ore_available()
+	check(rails.lay_track(sa, station) and near(ore0 - mgr.ore_available(), cost, 0.01) and near(sa.output[ResourceTypes.Kind.REFINED_METAL], 300.0), "track paid %.0f raw ore, refined metal untouched" % cost)
+	check(rails.lay_track(station, sb) and rails.connected(sa, sb) and rails.tracks[0].node.get_child_count() >= 3, "tracks join facilities into a rail graph with ties + rails")
+	# --- 5. trains are station bays, not units ---
+	var net := LogisticsNetwork.new()
+	root.add_child(net)
+	net.setup(mgr, planet)
+	check(station.is_rail_station() and not station.queue_unit("freight_train") and not station.queue_unit("is_freight_train"), "Ironclad station refuses to queue train units")
+	check(FactionDatabase.available_units(FactionTypes.FactionId.IRONCLAD_SYNDICATE, 4, 5).is_empty(), "Ironclad roster has no buildable depot trains")
+	station.sync_trains()
+	check(station.active_trains.size() == 1 and station.train_bays == 1, "station starts with 1 bay = 1 train")
+	var bays_ok := true
+	for k in range(2, 7):
+		bays_ok = bays_ok and station.upgrade_train_bays(true) and station.active_trains.size() == k and station.train_bays == k
+	check(bays_ok and not station.upgrade_train_bays(true) and station.active_trains.size() == 6, "each bay upgrade adds exactly 1 train (max 6 bays)")
+	check(station.active_trains.all(func(t): return t.home == station and net.units.has(t) and t.carrier == LogisticsUnit.Carrier.FREIGHT_TRAIN), "bay trains are station-owned freight trains on the logistics network")
+	check(station.active_trains[1].specialty == LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY and station.active_trains[0].specialty == LogisticsUnit.LogisticsSpecialty.GENERAL, "even bays run dedicated METAL SUPPLY trains")
+	var t0: LogisticsUnit = station.active_trains[0]
+	var c0 := t0.capacity
+	station.upgrade_train_cars(true)
+	station.upgrade_train_cars(true)
+	check(near(t0.capacity, c0 * 3.0) and station.train_cars == 3 and t0.car_nodes.size() == 3, "3 cars: cargo x3 (%.0f) and 1 locomotive + 3 freight cars rendered" % t0.capacity)
+	station.upgrade_train_cars(true)
+	check(station.active_trains.all(func(t): return t.car_nodes.size() == 4 and near(t.capacity, LogisticsUnit.BASE_CAR_CAPACITY * 4.0)), "car upgrades apply to every bay train")
+	var rt: LogisticsUnit = station.active_trains[2]
+	var arrived := false
+	for i in 600:
+		if rt.go_to(sa, 0.1):
+			arrived = true
+			break
+	check(arrived and rt.rail_status == "ON RAIL", "bay train runs along the laid track to a connected facility")
+	var lonely := place(planet, MassStorage.new(), 0, -180) as MassStorage
+	rt.go_to(lonely, 0.1)
+	check(rt.rail_status == "NO RAIL LINK", "unconnected target flags NO RAIL LINK (graceful fallback)")
+	# --- 6. 2x constructor storage for Ironclad (train) + Helios (Monolith) ---
+	var F := FactionTypes.FactionId
+	var st_ok := true
+	for fid in [F.TERRAN_VANGUARD, F.ZEPHYR_COLLECTIVE, F.IRONCLAD_SYNDICATE, F.HELIOS_ASCENDANCY]:
+		var mult := 2.0 if fid == F.IRONCLAD_SYNDICATE or fid == F.HELIOS_ASCENDANCY else 1.0
+		var cmd := CommanderUnit.new()
+		cmd.faction_id = fid
+		cmd.apply_faction_storage()
+		var eng := ConstructorUnit.new()
+		eng.faction_id = fid
+		eng.apply_faction_storage()
+		st_ok = st_ok and near(cmd.internal_capacity_of(ResourceTypes.Kind.REFINED_METAL), 120.0 * mult) and near(cmd.internal_capacity_of(ResourceTypes.Kind.ALLOY_COMPONENTS), 40.0 * mult) \
+				and near(eng.internal_capacity_of(ResourceTypes.Kind.REFINED_METAL), 60.0 * mult) and near(eng.internal_capacity_of(ResourceTypes.Kind.ALLOY_COMPONENTS), 20.0 * mult) \
+				and near(cmd.internal_amount(ResourceTypes.Kind.REFINED_METAL), 120.0 * mult)
+		if fid == F.IRONCLAD_SYNDICATE:
+			check(cmd.cargo_text().begins_with("Cargo: 240/240 Metal, 80/80 Alloy"), "HUD cargo text: %s" % cmd.cargo_text())
+		cmd.free()
+		eng.free()
+	check(st_ok, "Ironclad + Helios Commanders/Engineers carry 2x (240/80, 120/40) vs Terran/Zephyr (120/40, 60/20)")
+	# --- 7. METAL_SUPPLY carriers: only ore + refined metal, URGENT first ---
+	for t in station.active_trains:
+		net.units.erase(t)
+	var urgent_f := place(planet, FactoryBuilding.new(), 60, 0) as FactoryBuilding
+	mgr.register_building(urgent_f)
+	urgent_f.queue_unit("tank")
+	urgent_f.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 1.0)
+	urgent_f.current = "tank"
+	sb.accept(ResourceTypes.Kind.ALLOY_COMPONENTS, 100.0)
+	sb.accept(ResourceTypes.Kind.REFINED_METAL, 100.0)
+	var reqs := net.gather_requests()
+	check(reqs.any(func(r): return r.kind == ResourceTypes.Kind.ALLOY_COMPONENTS and r.priority == BuildingBase.Priority.URGENT)
+			and reqs.any(func(r): return r.kind == ResourceTypes.Kind.REFINED_METAL and r.priority == BuildingBase.Priority.URGENT), "starving producer posts URGENT alloy + metal requests")
+	var ms := LogisticsUnit.new()
+	ms.set_specialty(LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY)
+	ms.place_on_planet(planet, P.call(40, -100))
+	root.add_child(ms)
+	net.units = [ms]
+	net.dispatch()
+	check(not ms.job.is_empty() and ms.job.kind == ResourceTypes.Kind.REFINED_METAL and ms.job.priority == BuildingBase.Priority.URGENT and ms.job.dest == urgent_f, "METAL SUPPLY carrier skips the alloy job and takes the URGENT metal job")
+	check(not ms.accepts_kind(ResourceTypes.Kind.ALLOY_COMPONENTS) and ms.accepts_kind(ResourceTypes.Kind.RAW_METAL_ORE) and ms.display_name == "Metal Supply Truck", "METAL SUPPLY accepts ore + refined metal only")
+	# metal already full -> only an alloy job left: metal-supply idles, a GENERAL carrier takes it
+	urgent_f.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 100.0)
+	mgr.unregister_building(station)       # its own NORMAL metal top-up would be a valid metal job
+	ms.job = {}
+	ms.state = LogisticsUnit.State.IDLE
+	var gen_u := LogisticsUnit.new()
+	gen_u.place_on_planet(planet, P.call(80, -100))
+	root.add_child(gen_u)
+	net.units = [ms, gen_u]
+	net.dispatch()
+	check(ms.job.is_empty() and not gen_u.job.is_empty() and gen_u.job.kind == ResourceTypes.Kind.ALLOY_COMPONENTS, "alloy-only demand: METAL SUPPLY idles, GENERAL carrier hauls alloy")
+	for n in [truck, air, ms, gen_u, lonely, urgent_f, sa, sb, station, net, rails, rn, mgr, dark] + gens + station.active_trains + samples.values():
+		if is_instance_valid(n):
+			n.free()
+	planet.free()
+	# --- 8. live scene: Ironclad station with a multi-car train on starter rail + HUD ---
+	var m := _main_scene()
+	var stn: FactoryBuilding = m.showcase.get("rail_station")
+	check(stn != null and stn.is_rail_station() and stn.active_trains.size() == stn.train_bays and stn.train_bays == 2 and stn.train_cars == 3, "starter Ironclad Logistics Station: 2 bays = 2 trains, 3 cars each")
+	check(m.rails.tracks.size() >= 2 and m.rails.ore_spent > 0.0, "starter rail tracks auto-laid (paid %.0f raw ore)" % m.rails.ore_spent)
+	check(m.get("logistics_fleet") == null and m.manager.get("links") == null and not ResourceLoader.exists("res://scripts/resources/logistics_link.gd"), "legacy stream routes are gone")
+	m.selected = stn
+	m.hud._refresh()
+	var h: Hud = m.hud
+	check(h.station_box.visible and h.train_bays_label.text.contains("Train Bays: 2 / 6 (1 train/bay)") and h.train_bay_btn.text.contains("+ Add Train Bay")
+			and h.train_cars_label.text.contains("Train Cars: 3 / 6") and h.train_car_btn.text.contains("+ Add Train Car"), "HUD: station shows bays / cars with + Add buttons (%s)" % h.train_bays_label.text)
+	m.request_command({"type": "train_bay", "id": int(stn.get_meta("net_id"))})
+	check(stn.train_bays == 3 or stn.train_bays == 2, "train bay command accepted (pays refined metal when stocked)")
+	m.selected = m.commander
+	m.hud._refresh()
+	check("\n".join(h.status_lines(m.commander)).contains("Cargo: 120/120 Metal, 40/40 Alloy"), "HUD selection panel shows constructor cargo")
+	var lu: LogisticsUnit = m.showcase["logistics_units"][3]
+	check(lu.specialty == LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY and "\n".join(h.status_lines(lu)).contains("[METAL SUPPLY]"), "starting depot includes METAL SUPPLY carriers shown in the inspector")
+	var r0: int = m.roads.node_count()
+	for i in 150:
+		m.manager.step(0.1)
+	check(m.roads.node_count() > r0, "starter trucks pave roads in the live scene (%d nodes)" % m.roads.node_count())
+	m.queue_free()

@@ -15,6 +15,8 @@ extends BuildingBase
 
 signal unit_built(unit_id: String, factory: FactoryBuilding)
 signal tier_upgraded(new_tier: int, factory: FactoryBuilding)
+## Ironclad Logistics Station spawned a station-owned bay train (main registers it).
+signal train_spawned(train: LogisticsUnit, station: FactoryBuilding)
 
 enum FactoryRole { BARRACKS, VEHICLE_FACTORY, AIRFIELD, SHIPYARD, LOGISTICS_DEPOT }
 const ROLE_NAMES := ["Barracks / Garrison", "Vehicle Factory", "Airfield / Hangar", "Shipyard / Drydock", "Logistics Depot"]
@@ -77,6 +79,16 @@ var upgrade_progress := 0.0
 ## the factory can save up, then the upgrade starts automatically.
 var upgrade_pending := false
 
+# ---- Ironclad Logistics Station: station-owned bay trains (trains are NOT buildable units) ------------
+## Strictly 1 train per bay. Each train = 1 locomotive + train_cars freight cars (cargo scales per car).
+var train_bays := 1
+var max_train_bays := 6
+var train_cars := 1
+var max_train_cars := 6
+var active_trains: Array = []
+const BAY_COST_METAL := 30.0
+const CAR_COST_METAL := 12.0
+
 
 func _init() -> void:
 	super._init()
@@ -96,7 +108,95 @@ func set_role(r: int) -> void:
 
 
 func can_produce(unit_id: String) -> bool:
+	if is_rail_station() and unit_id == "freight_train":
+		return false        # trains are station bays, never queued units
 	return unit_id in ROLE_UNITS[factory_role]
+
+
+## Ironclad Syndicate Logistics Depot = Logistics Station with upgradeable train bays / cars.
+func is_rail_station() -> bool:
+	return factory_role == FactoryRole.LOGISTICS_DEPOT and faction_id == FactionTypes.FactionId.IRONCLAD_SYNDICATE
+
+
+static func is_train_def(d: Dictionary) -> bool:
+	return not d.is_empty() and int(d.unit_role) == FactionTypes.UnitRole.LOGISTICS_CARRIER \
+			and int(d.special_rules.get("carrier_mode", -1)) == FactionTypes.LogisticsMode.RAIL_TRACK
+
+
+func _station_metal_ok(cost: float) -> bool:
+	var have := internal_amount(ResourceTypes.Kind.REFINED_METAL)
+	if manager != null and is_instance_valid(manager):
+		have += manager.kind_available(ResourceTypes.Kind.REFINED_METAL)
+	return have + 1e-4 >= cost
+
+
+func _pay_station(cost: float) -> void:
+	var from_self := minf(internal_amount(ResourceTypes.Kind.REFINED_METAL), cost)
+	input[ResourceTypes.Kind.REFINED_METAL] = internal_amount(ResourceTypes.Kind.REFINED_METAL) - from_self
+	if cost - from_self > 0.0 and manager != null:
+		manager.spend_kind(ResourceTypes.Kind.REFINED_METAL, cost - from_self)
+
+
+## Add one train bay (1 more station-owned train). Pays refined metal unless `free`.
+func upgrade_train_bays(free := false) -> bool:
+	if not is_rail_station() or train_bays >= max_train_bays:
+		return false
+	if not free:
+		if not _station_metal_ok(BAY_COST_METAL):
+			return false
+		_pay_station(BAY_COST_METAL)
+	train_bays += 1
+	sync_trains()
+	return true
+
+
+## Add one freight car to every train of this station (cargo = base * cars). Pays unless `free`.
+func upgrade_train_cars(free := false) -> bool:
+	if not is_rail_station() or train_cars >= max_train_cars:
+		return false
+	if not free:
+		if not _station_metal_ok(CAR_COST_METAL):
+			return false
+		_pay_station(CAR_COST_METAL)
+	train_cars += 1
+	for t in active_trains:
+		if is_instance_valid(t):
+			t.set_train_cars(train_cars)
+	return true
+
+
+func train_capacity() -> float:
+	return LogisticsUnit.BASE_CAR_CAPACITY * train_cars
+
+
+## Keep exactly one train per bay. Even-numbered bays run dedicated METAL_SUPPLY trains.
+func sync_trains() -> void:
+	if not is_rail_station():
+		return
+	active_trains = active_trains.filter(func(t): return is_instance_valid(t) and t.is_alive())
+	while active_trains.size() < train_bays:
+		var t := LogisticsUnit.new()
+		t.setup_carrier(LogisticsUnit.Carrier.FREIGHT_TRAIN)
+		t.faction_id = faction_id
+		t.team = team
+		t.home = self
+		t.rail_at = self
+		t.set_train_cars(train_cars)
+		var bay := active_trains.size()
+		t.set_specialty(LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY if bay % 2 == 1 else LogisticsUnit.LogisticsSpecialty.GENERAL)
+		t.display_name = "%s (Bay %d)" % [t.display_name, bay + 1]
+		if planet != null:
+			t.place_on_planet(planet, planet.point_from_offset(position, -footprint_radius - 3.0 - bay * 3.2, 2.0))
+		active_trains.append(t)
+		if manager != null and is_instance_valid(manager) and manager.logistics != null:
+			manager.logistics.add_unit(t)
+		train_spawned.emit(t, self)
+		if t.get_parent() == null:
+			var host: Node = get_parent() if get_parent() != null else self
+			host.add_child(t)
+	while active_trains.size() > train_bays:
+		var x = active_trains.pop_back()
+		x.queue_free()
 
 
 # ---- cumulative tier access (FactionDatabase rosters) ---------------------------------------------
@@ -114,6 +214,8 @@ func get_available_units_by_tier() -> Dictionary:
 ## True iff the unit belongs to this factory's faction + role and unit.tier <= tech_tier.
 func can_produce_unit(unit_id: String) -> bool:
 	var d := FactionDatabase.find_unit(unit_id)
+	if is_train_def(d):
+		return false        # trains are station-owned bays, not buildable units
 	return not d.is_empty() and d.faction_id == faction_id and d.factory_role == factory_role and d.tier <= tech_tier
 
 
@@ -212,6 +314,8 @@ func _complete_upgrade(new_tier: int) -> void:
 ## Default unit for auto-build (logistics depots build the player faction's carrier).
 func default_unit(logistics_mode := FactionTypes.LogisticsMode.TRUCK_ROUTE) -> String:
 	if factory_role == FactoryRole.LOGISTICS_DEPOT:
+		if is_rail_station() or logistics_mode == FactionTypes.LogisticsMode.RAIL_TRACK:
+			return ""       # Ironclad stations grow bays instead of building trains
 		for k in CARRIER_MODE:
 			if CARRIER_MODE[k] == logistics_mode:
 				return k
@@ -296,7 +400,9 @@ func sim_tick(dt: float) -> void:
 		if upgrade_progress >= c.time:
 			_complete_upgrade(upgrade_target)
 		return
-	if current == "" and queue.is_empty() and auto_build and max_auto_queue > 0:
+	if is_rail_station() and active_trains.size() != train_bays:
+		sync_trains()
+	if current == "" and queue.is_empty() and auto_build and max_auto_queue > 0 and default_unit() != "":
 		queue_unit(default_unit())
 	if current == "" and not queue.is_empty():
 		current = queue.pop_front()
@@ -430,6 +536,9 @@ func info_lines() -> Array[String]:
 		l.append("Upgrading to Tier %d: %.0f%%" % [upgrade_target, 100.0 * upgrade_progress / UPGRADE_COSTS[upgrade_target].time])
 	if is_stalled:
 		l.append("STALLED: %s" % stall_reason)
+	if is_rail_station():
+		l.append("Train Bays: %d / %d (1 train/bay)   Train Cars: %d / %d   cargo %.0f/train" % [train_bays, max_train_bays,
+				train_cars, max_train_cars, train_capacity()])
 	l.append("Assisting constructors: %d  (x%.2f speed, %.1f mat/s)" % [active_assistants().size(), production_speed(), last_consumption_rate])
 	l.append("Queue: %d  Building: %s (%.0f%%)  Built: %d" % [queue.size(), current if current != "" else "idle",
 			100.0 * progress / build_time_of(current) if current != "" else 0.0, units_built])

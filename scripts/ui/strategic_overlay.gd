@@ -228,22 +228,35 @@ func _selection_brackets(c: Vector2, r: float) -> void:
 			draw_line(corner, corner - Vector2(0, sy * l), Palette.GREEN, 1.6)
 
 
+## Rail tracks + truck-built roads drawn as glowing lines (there are no stream routes any more).
 func _draw_links() -> void:
-	for l in main.manager.links:
-		if not is_instance_valid(l):
+	if main.rails != null:
+		for t in main.rails.tracks:
+			_draw_polyline3d(t.points)
+	if main.roads != null:
+		var rn: RoadNetwork = main.roads
+		for i in rn.nodes.size():
+			for j in rn.edges[i]:
+				if j > i:
+					_draw_polyline3d([rn.nodes[i], rn.nodes[j]])
+
+
+func _draw_polyline3d(points: Array) -> void:
+	var pts := PackedVector2Array()
+	var stride := maxi(1, points.size() / 12)
+	for k in range(0, points.size(), stride):
+		var sp: Variant = project(points[k])
+		if sp == null:
+			if pts.size() > 1:
+				_draw_line_glow(pts)
+			pts = PackedVector2Array()
 			continue
-		var pts := PackedVector2Array()
-		for i in 9:
-			var wp: Vector3 = l.arc_point(i / 8.0)
-			var sp: Variant = project(wp)
-			if sp == null:
-				if pts.size() > 1:
-					_draw_line_glow(pts)
-				pts = PackedVector2Array()
-				continue
-			pts.append(sp)
-		if pts.size() > 1:
-			_draw_line_glow(pts)
+		pts.append(sp)
+	var last: Variant = project(points[-1])
+	if last != null:
+		pts.append(last)
+	if pts.size() > 1:
+		_draw_line_glow(pts)
 
 
 func _draw_line_glow(pts: PackedVector2Array) -> void:

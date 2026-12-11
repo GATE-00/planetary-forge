@@ -91,6 +91,8 @@ static func special_tags(u: Dictionary) -> String:
 		tags.append("[Mountain Climber]")
 	if sr.has("carrier_capacity"):
 		tags.append("[Carries %d]" % int(sr.carrier_capacity))
+	if u.unit_role == UnitRole.LOGISTICS_CARRIER:
+		tags.append("[METAL SUPPLY]" if sr.get("logistics_specialty", "") == "metal_supply" else "[GENERAL]")
 	return " ".join(tags)
 
 

@@ -37,8 +37,8 @@ const DRAG_THRESHOLD := 8.0
 const PICK_MIN_PX := 16.0
 var placing_type := -1                 ## BuildingType being placed, or -1
 var placing_role := -1                 ## FactoryRole when placing a production building
-var link_mode := false
-var link_source: BuildingBase = null
+var rail_mode := false
+var rail_source: BuildingBase = null
 var showcase := {}                     ## name -> Node (infantry, tank, titan, factory ...)
 var mobile_units: Array[UnitBase] = []
 var placing_unit := ""                 ## "tank" / "infantry" / "titan" while placing a unit
@@ -49,6 +49,9 @@ var weather: WeatherSystem
 ## Player faction (drives which metal logistics system new routes use; selectable in the HUD).
 var player_faction: int = FactionTypes.FactionId.TERRAN_VANGUARD
 var logistics: LogisticsNetwork
+## Truck-built roads (2.5x speed, road pathing) and Ironclad ore-funded rail tracks.
+var roads: RoadNetwork
+var rails: RailNetwork
 var ghost: Node3D
 var commander: CommanderUnit
 @export var planet_seed := 1337
@@ -160,6 +163,10 @@ func world_systems() -> void:
 	weather.setup(planet, camera)
 	logistics = _own(LogisticsNetwork.new(), "Logistics")
 	logistics.setup(manager, planet)
+	roads = _own(RoadNetwork.new(), "Roads")
+	roads.setup(planet, manager)
+	rails = _own(RailNetwork.new(), "Rails")
+	rails.setup(planet, manager)
 	ghost = _own(PlacementGhost.new(), "PlacementGhost")
 	ghost.setup(self)
 
@@ -214,8 +221,9 @@ func teardown_world() -> void:
 	_next_id = 1
 	mobile_units.clear()
 	showcase = {}
-	logistics_fleet = {}
 	logistics = null
+	roads = null
+	rails = null
 	ghost = null
 	commander = null
 	var fast: bool = flow == null or flow.loading == null or flow.loading.fast
@@ -313,7 +321,7 @@ const CRT_SCANLINES := 0.22
 
 
 func has_active_tool() -> bool:
-	return order_mode != "" or placing_type >= 0 or placing_unit != "" or link_mode
+	return order_mode != "" or placing_type >= 0 or placing_unit != "" or rail_mode
 
 
 func _build_environment() -> void:
@@ -389,9 +397,10 @@ func _on_strategic_changed(on: bool) -> void:
 	for u in get_tree().get_nodes_in_group("units"):
 		if u is UnitBase:
 			u.set_strategic(on)
-	for l in manager.links:
-		if is_instance_valid(l):
-			l.visible = not on
+	if roads != null:
+		roads.visible = not on
+	if rails != null:
+		rails.visible = not on
 	for n in manager.resource_nodes:
 		if is_instance_valid(n):
 			n.visible = not on
@@ -448,12 +457,7 @@ func populate_world() -> void:
 	factory.auto_build = true
 	create_building(B.POWER_GENERATOR, P(-2, 0))
 	var mid_store := create_building(B.MASS_STORAGE, P(-8, -9))
-	var T := FactionTypes.LogisticsMode
-	for st in stores:
-		create_link(st, smelter, ResourceTypes.Kind.RAW_METAL_ORE, T.TRUCK_ROUTE)
-	create_link(smelter, fabricator, ResourceTypes.Kind.REFINED_METAL, T.TRUCK_ROUTE)
-	create_link(fabricator, factory, -1, T.TRUCK_ROUTE)
-	create_link(mid_store, smelter, ResourceTypes.Kind.RAW_METAL_ORE, T.TRUCK_ROUTE)
+	# no stream routes: every transfer below is carried by the physical logistics units
 	stores[0].accept(ResourceTypes.Kind.RAW_METAL_ORE, 60.0)   # chain starts moving immediately
 	showcase["extractor"] = extractor
 	showcase["factory"] = factory
@@ -467,7 +471,23 @@ func populate_world() -> void:
 	deep.set_extractor_tier(3)
 	var rail_store := create_building(B.MASS_STORAGE, P(-4.25, 0, rail_pos))
 	create_building(B.POWER_GENERATOR, P(0, 5.5, rail_pos))
-	showcase["rail"] = create_link(rail_store, mid_store, ResourceTypes.Kind.RAW_METAL_ORE, T.RAIL_TRACK)
+	rail_store.accept(ResourceTypes.Kind.RAW_METAL_ORE, 120.0)   # raw ore pays for the starter track
+	showcase["rail_store"] = rail_store
+	var station := create_building(B.FACTORY, P(30, -36), FactoryBuilding.FactoryRole.LOGISTICS_DEPOT) as FactoryBuilding
+	if station != null:
+		station.faction_id = FactionTypes.FactionId.IRONCLAD_SYNDICATE
+		station.display_name = "Ironclad Logistics Station"
+		station.train_spawned.connect(_on_train_spawned)
+		showcase["rail_station"] = station
+		rails.lay_track(rail_store, station)
+		rails.lay_track(station, mid_store)
+		station.sync_trains()
+		station.upgrade_train_cars(true)
+		station.upgrade_train_cars(true)     # showcase: 1 locomotive + 3 freight cars per bay train
+		station.upgrade_train_bays(true)
+	if rails.tracks.is_empty():
+		rails.lay_track(rail_store, mid_store)
+	showcase["rail"] = rails.tracks[0] if not rails.tracks.is_empty() else null
 
 	# ---- Helios all-in-one Monolith with amplifying power generators + direct hand-off ----
 	var mono_pos := P(-34, 44)
@@ -484,14 +504,13 @@ func populate_world() -> void:
 		_add_node(ResourceNode.NodeKind.METAL_DEPOSIT, far_pos, 1.2)
 		var far_ex := create_building(B.MASS_EXTRACTOR, far_pos)
 		if far_ex != null:
-			showcase["airship_ridge"] = create_link(far_ex, mid_store, ResourceTypes.Kind.RAW_METAL_ORE, T.AIRSHIP_ROUTE)
+			showcase["airship_ridge"] = far_ex
 	var sea_pos := P(18, -212)
 	_add_node(ResourceNode.NodeKind.OFFSHORE_METAL_DEPOSIT, sea_pos, 1.5)
 	var off_ex := create_building(B.MASS_EXTRACTOR, sea_pos) as MassExtractor
 	if off_ex != null:
 		off_ex.set_extractor_tier(2)
 		showcase["offshore"] = off_ex
-		showcase["airship_sea"] = create_link(off_ex, mid_store, ResourceTypes.Kind.RAW_METAL_ORE, T.AIRSHIP_ROUTE)
 
 	# --- dedicated production: barracks, airfield, truck depot and a coastal shipyard ---
 	showcase["barracks"] = create_building(B.FACTORY, P(-4, 36), FactoryBuilding.FactoryRole.BARRACKS)
@@ -529,8 +548,20 @@ func populate_world() -> void:
 	var home: BuildingBase = depot if depot != null else mid_store
 	var carrier := LogisticsUnit.carrier_for_faction(player_faction)
 	var carriers: Array = []
-	for i in 4:
-		carriers.append(spawn_logistics_unit(home, carrier, P(-56 + i * 3.0, -8)))
+	if depot != null and depot.is_rail_station():
+		# Ironclad: the home Logistics Station owns its bay trains (1 per bay) - never built as units
+		depot.train_spawned.connect(_on_train_spawned)
+		depot.sync_trains()
+		for i in 3:
+			depot.upgrade_train_bays(true)
+		carriers = depot.active_trains.duplicate()
+		for st in [rail_store, mid_store]:
+			if not rails.has_track(depot, st):
+				rails.lay_track(depot, st)
+	else:
+		for i in 4:   # 2 GENERAL + 2 dedicated METAL SUPPLY carriers
+			var sp := LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY if i >= 2 else LogisticsUnit.LogisticsSpecialty.GENERAL
+			carriers.append(spawn_logistics_unit(home, carrier, P(-56 + i * 3.0, -8), sp))
 	showcase["logistics_units"] = carriers
 	# storage depot starts stocked with refined metal / alloy so the first deliveries can roll
 	mid_store.accept(ResourceTypes.Kind.REFINED_METAL, 160.0)
@@ -635,24 +666,6 @@ func create_building(t: int, pos: Vector3, role := -1) -> BuildingBase:
 	return b
 
 
-## Create a metal logistics route. `mode` defaults to the player faction's system (trucks, airships
-## or rail). Helios (ALL_IN_ONE) has no routes. Returns null when the route is impossible
-## (e.g. trucks/rail across mountains or sea).
-func create_link(a: BuildingBase, b: BuildingBase, kind := -1, mode := -1) -> LogisticsLink:
-	if a == null or b == null:
-		return null
-	if mode < 0:
-		mode = FactionDatabase.logistics_mode(player_faction)
-	if mode == FactionTypes.LogisticsMode.ALL_IN_ONE or not LogisticsLink.is_route_valid(planet, a, b, mode):
-		return null
-	var l := LogisticsLink.create(planet, a, b, kind, mode)
-	structures.add_child(l)
-	manager.register_link(l)
-	_assign_id(l)
-	_apply_strategic(l)
-	return l
-
-
 func _register_unit(u: UnitBase) -> void:
 	u.projectiles = projectiles
 	units_root.add_child(u)
@@ -742,9 +755,10 @@ func spawn_engineer(pos: Vector3) -> ConstructorUnit:
 
 
 ## Physical logistics unit owned by `home` (driven by the LogisticsNetwork, not by player orders).
-func spawn_logistics_unit(home: BuildingBase, carrier: int, pos: Vector3) -> LogisticsUnit:
+func spawn_logistics_unit(home: BuildingBase, carrier: int, pos: Vector3, specialty := 0) -> LogisticsUnit:
 	var u := LogisticsUnit.new()
 	u.setup_carrier(carrier)
+	u.set_specialty(specialty)
 	u.home = home
 	u.faction_id = player_faction
 	u.place_on_planet(planet, pos)
@@ -757,15 +771,22 @@ func spawn_logistics_unit(home: BuildingBase, carrier: int, pos: Vector3) -> Log
 	return u
 
 
+## A station-owned Ironclad bay train was spawned: register it like any other world unit.
+func _on_train_spawned(t: LogisticsUnit, station: FactoryBuilding) -> void:
+	t.projectiles = projectiles
+	if t.planet == null:
+		t.place_on_planet(planet, planet.point_from_offset(station.position, -8.0, 2.0))
+	units_root.add_child(t)
+	manager.register_unit(t)
+	_assign_id(t)
+	_apply_strategic(t)
+
+
 func spawn_skirmish_targets() -> void:
 	for i in 6:
 		var t := spawn_tank(P(50 + (i % 3) * 4, -12 + i * 4.5), 1)
 		t.move_target = planet.snap_to_surface(P(21, -6 + i * 2.5))
 		t.move_speed = 9.0
-
-
-## Count of logistics carriers built per LogisticsMode (each adds route capacity).
-var logistics_fleet := {}
 
 
 func _on_unit_built(unit_id: String, factory: FactoryBuilding) -> void:
@@ -786,26 +807,21 @@ func _on_unit_built(unit_id: String, factory: FactoryBuilding) -> void:
 			if sea != Vector3.ZERO:
 				spawn_naval(sea, 0)
 		_:
-			if FactoryBuilding.CARRIER_MODE.has(unit_id):
+			if FactoryBuilding.CARRIER_MODE.has(unit_id) and unit_id != "freight_train":
 				spawn_logistics_unit(factory, [LogisticsUnit.Carrier.HAUL_TRUCK, LogisticsUnit.Carrier.CARGO_AIRSHIP,
 						LogisticsUnit.Carrier.FREIGHT_TRAIN][FactoryBuilding.CARRIER_MODE[unit_id]], at)
-				var mode: int = FactoryBuilding.CARRIER_MODE[unit_id]
-				logistics_fleet[mode] = int(logistics_fleet.get(mode, 0)) + 1
-				for l in manager.links:
-					if is_instance_valid(l) and l.mode == mode:
-						l.apply_fleet(logistics_fleet[mode])
 
 
 ## A faction-roster unit finished: spawn the matching unit class and configure it from its definition.
 ## Logistics carriers raise their route capacity instead of spawning a mobile unit.
 func _on_roster_unit_built(def: Dictionary, factory: FactoryBuilding, at: Vector3) -> UnitBase:
 	if def.unit_role == FactionTypes.UnitRole.LOGISTICS_CARRIER:
-		spawn_logistics_unit(factory, LogisticsUnit.carrier_for_faction(int(def.faction_id)), at)
-		var mode: int = def.special_rules.carrier_mode
-		logistics_fleet[mode] = int(logistics_fleet.get(mode, 0)) + 1
-		for l in manager.links:
-			if is_instance_valid(l) and l.mode == mode:
-				l.apply_fleet(logistics_fleet[mode])
+		if FactoryBuilding.is_train_def(def):
+			return null       # Ironclad trains come from station bays only
+		var sp := LogisticsUnit.LogisticsSpecialty.METAL_SUPPLY if def.special_rules.get("logistics_specialty", "") == "metal_supply" else LogisticsUnit.LogisticsSpecialty.GENERAL
+		var lu := spawn_logistics_unit(factory, LogisticsUnit.carrier_for_faction(int(def.faction_id)), at, sp)
+		lu.capacity = maxf(lu.capacity, float(def.special_rules.get("carrier_capacity", 0.0)) * 4.0)
+		return lu
 		return null
 	var u: UnitBase = null
 	if def.unit_role == FactionTypes.UnitRole.ENGINEER and int(def.factory_role) != FactoryBuilding.FactoryRole.SHIPYARD \
@@ -881,11 +897,18 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 				var su: Node = entities.get(int(id))
 				if su is UnitBase and is_instance_valid(su):
 					su.set_stance(int(cmd.stance))
-		"link":
+		"rail":
 			var a: Node = entities.get(int(cmd.from_id))
 			var b: Node = entities.get(int(cmd.to_id))
 			if a is BuildingBase and b is BuildingBase:
-				create_link(a, b, int(cmd.get("kind", -1)), int(cmd.get("mode", -1)))
+				rails.lay_track(a, b)
+		"train_bay", "train_car":
+			var st: Node = entities.get(int(cmd.id))
+			if st is FactoryBuilding:
+				if cmd.type == "train_bay":
+					st.upgrade_train_bays()
+				else:
+					st.upgrade_train_cars()
 		"planet":
 			flow.regenerate_planet(int(cmd.seed), int(cmd.preset))
 		"faction":
@@ -1007,7 +1030,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _lmb_down:
 		_drag_now = event.position
 		if not dragging and _drag_now.distance_to(_drag_start) > DRAG_THRESHOLD \
-				and placing_type < 0 and placing_unit == "" and not link_mode and order_mode == "":
+				and placing_type < 0 and placing_unit == "" and not rail_mode and order_mode == "":
 			dragging = true
 
 
@@ -1049,8 +1072,8 @@ func cancel_tools() -> void:
 	order_mode = ""
 	placing_type = -1
 	placing_unit = ""
-	link_mode = false
-	link_source = null
+	rail_mode = false
+	rail_source = null
 
 
 func begin_placing(t: int, role := -1) -> void:
@@ -1064,9 +1087,9 @@ func begin_placing_unit(id: String) -> void:
 	placing_unit = id
 
 
-func begin_link_mode() -> void:
+func begin_rail_mode() -> void:
 	cancel_tools()
-	link_mode = true
+	rail_mode = true
 
 
 func delete_selected() -> void:
@@ -1246,7 +1269,7 @@ func toggle_in_selection(u: Node) -> void:
 func arm_order(mode: String) -> void:
 	placing_type = -1
 	placing_unit = ""
-	link_mode = false
+	rail_mode = false
 	order_mode = mode
 
 
@@ -1331,7 +1354,7 @@ func _apply_unit_order(cmd: Dictionary) -> void:
 
 
 func _on_right_click(screen: Vector2, shift := false) -> void:
-	if placing_type >= 0 or placing_unit != "" or link_mode or order_mode != "":
+	if placing_type >= 0 or placing_unit != "" or rail_mode or order_mode != "":
 		cancel_tools()
 		return
 	if not has_commandable_selection():
@@ -1363,15 +1386,15 @@ func _on_left_click(screen: Vector2, ctrl: bool, shift := false) -> void:
 					cancel_tools()
 		return
 	var picked := pick_entity(screen)
-	if link_mode:
+	if rail_mode:
 		if picked is BuildingBase:
-			if link_source == null:
-				link_source = picked
-			elif picked != link_source:
-				request_command({"type": "link", "from_id": link_source.get_meta("net_id"),
+			if rail_source == null:
+				rail_source = picked
+			elif picked != rail_source:
+				request_command({"type": "rail", "from_id": rail_source.get_meta("net_id"),
 						"to_id": picked.get_meta("net_id"), "kind": -1})
-				link_source = null
-				link_mode = false
+				rail_source = null
+				rail_mode = false
 		return
 	if order_mode == "assist":
 		if picked is UnitBase and picked.team == 0:
@@ -1441,9 +1464,10 @@ func regen_reseat() -> void:
 		if u is UnitBase and u.planet == planet:
 			u.position = planet.snap_to_surface(u.position, u.surface_offset())
 			u.orient_up()
-	for l in manager.links:
-		if is_instance_valid(l):
-			l.rebuild_visuals()
+	if roads != null:
+		roads.reseat()
+	if rails != null:
+		rails.rebuild_visuals()
 	adjacency.recalculate()
 
 

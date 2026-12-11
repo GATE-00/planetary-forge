@@ -29,7 +29,7 @@ rejected by `queue_unit()`. Each (faction, building, tier) offers **5-8 purpose-
 | Strongest mobile shield (strength / recharge s) | Bastion Shield Mobile: 11000 / 176 | Radiant Bulwark Legion: 60000 / 1008 | Zenith Flicker Bastion: 25000 / 350 | Siege Bastion Crawler: 35000 / 490 |
 | Mountain climbing | none | none | every land unit (53) | none |
 | Combat units | 114 | 108 | 109 | 107 |
-| Roles used | 17 / 18 | 15 / 18 | 16 / 18 | 15 / 18 |
+| Roles used | 17 / 18 | 16 / 18 | 16 / 18 | 14 / 18 |
 | Doctrine | Balanced combined arms; moderate shields from T2; AA, missiles, artillery, amphibious/naval versatility | Early, multi-tier, best-in-class mobile shields; laser AA, prism artillery, beams; no ballistic flak | Air supremacy; rich early Airfield; ridge artillery / AA spiders; light flicker shields from T3 + airborne projectors | Mobile shields ONLY at T3 and T5 (T5 shield works only while stationary); heavy flak, siege artillery, swarm automatons |
 
 ### Units per production building and tier
@@ -42,7 +42,7 @@ rejected by `queue_unit()`. Each (faction, building, tier) offers **5-8 purpose-
 | Vehicle Factory | 6 | 6 | 6 | 7 | 6 | 31 |
 | Airfield | 5 | 6 | 6 | 5 | 5 | 27 |
 | Shipyard | 5 | 6 | 7 | 5 | 6 | 29 |
-| Logistics Depot | 1 | 1 | 1 | 1 | 1 | 5 |
+| Logistics Depot | 2 | 1 | 2 | 1 | 1 | 7 |
 
 **Helios Ascendancy**
 
@@ -52,6 +52,7 @@ rejected by `queue_unit()`. Each (faction, building, tier) offers **5-8 purpose-
 | Vehicle Factory | 6 | 6 | 6 | 6 | 6 | 30 |
 | Airfield | 5 | 5 | 5 | 5 | 5 | 25 |
 | Shipyard | 5 | 5 | 6 | 5 | 5 | 26 |
+| Logistics Depot | 1 | 0 | 1 | 0 | 0 | 2 |
 
 **Zephyr Collective**
 
@@ -61,7 +62,7 @@ rejected by `queue_unit()`. Each (faction, building, tier) offers **5-8 purpose-
 | Vehicle Factory | 5 | 5 | 6 | 6 | 5 | 27 |
 | Airfield | 6 | 6 | 7 | 6 | 6 | 31 |
 | Shipyard | 5 | 5 | 5 | 5 | 5 | 25 |
-| Logistics Depot | 1 | 1 | 1 | 1 | 1 | 5 |
+| Logistics Depot | 2 | 1 | 2 | 1 | 1 | 7 |
 
 **Ironclad Syndicate**
 
@@ -71,7 +72,6 @@ rejected by `queue_unit()`. Each (faction, building, tier) offers **5-8 purpose-
 | Vehicle Factory | 6 | 5 | 6 | 6 | 6 | 29 |
 | Airfield | 5 | 5 | 5 | 5 | 5 | 25 |
 | Shipyard | 5 | 6 | 6 | 5 | 5 | 27 |
-| Logistics Depot | 1 | 1 | 1 | 1 | 1 | 5 |
 
 ### Role availability by tier (units across all production buildings)
 
@@ -97,7 +97,7 @@ Each cell lists how many units of that role the faction fields at that tier (`.`
 | Bomber | 1 | 1 | 1 | 1 | 1 |
 | Transport | 1 | 1 | 2 | 1 | 1 |
 | Experimental | . | . | . | . | 4 |
-| Logistics Carrier | 1 | 1 | 1 | 1 | 1 |
+| Logistics Carrier | 2 | 1 | 2 | 1 | 1 |
 
 **Helios Ascendancy**
 
@@ -118,6 +118,7 @@ Each cell lists how many units of that role the faction fields at that tier (`.`
 | Bomber | . | . | 1 | 1 | 1 |
 | Transport | 1 | 1 | . | 1 | . |
 | Experimental | . | . | . | . | 3 |
+| Logistics Carrier | 1 | . | 1 | . | . |
 
 **Zephyr Collective**
 
@@ -138,7 +139,7 @@ Each cell lists how many units of that role the faction fields at that tier (`.`
 | Bomber | 1 | 1 | 1 | 1 | 1 |
 | Transport | 1 | 1 | 2 | 2 | 1 |
 | Experimental | . | . | . | . | 3 |
-| Logistics Carrier | 1 | 1 | 1 | 1 | 1 |
+| Logistics Carrier | 2 | 1 | 2 | 1 | 1 |
 
 **Ironclad Syndicate**
 
@@ -158,7 +159,6 @@ Each cell lists how many units of that role the faction fields at that tier (`.`
 | Bomber | 1 | 1 | 1 | 1 | 1 |
 | Transport | 1 | 1 | 2 | 1 | 1 |
 | Experimental | . | . | . | 3 | 4 |
-| Logistics Carrier | 1 | 1 | 1 | 1 | 1 |
 
 | Faction | Theme | Logistics | T5 signature |
 |---|---|---|---|
@@ -255,11 +255,12 @@ Balanced combined arms: reliable ballistic/kinetic firepower, adaptable modular 
 | **Skiff Missile Boat** | Sea | Mobile Missile | 18 m | 990 | 90 / 10 | anti-ship missiles  |
 | **Gull Scout Cutter** | Sea | Scout / Recon | 18 m | 530 | 40 / 5 | coastal recon  |
 
-**Logistics Depot - T1 (1 units)**
+**Logistics Depot - T1 (2 units)**
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Haul Truck** | Land | Logistics Carrier | 3.6 m | 430 | 20 / 0 | 3 metal per trip `[Carries 3]` |
+| **Haul Truck** | Land | Logistics Carrier | 3.6 m | 430 | 20 / 0 | 3 metal per trip `[Carries 3]` `[GENERAL]` |
+| **Metal Supply Truck** | Land | Logistics Carrier | 3.6 m | 460 | 25 / 0 | ore + refined metal only, paves roads `[Carries 4]` `[METAL SUPPLY]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -324,7 +325,7 @@ Balanced combined arms: reliable ballistic/kinetic firepower, adaptable modular 
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Heavy Hauler** | Land | Logistics Carrier | 5 m | 1150 | 50 / 15 | 6 metal per trip `[Carries 6]` |
+| **Heavy Hauler** | Land | Logistics Carrier | 5 m | 1150 | 50 / 15 | 6 metal per trip `[Carries 6]` `[GENERAL]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -380,11 +381,12 @@ Balanced combined arms: reliable ballistic/kinetic firepower, adaptable modular 
 | **Leviathan Landing Ship** | Sea | Transport | 70 m | 11900 | 490 / 220 | carries a vehicle company  |
 | **Silent Hunter Submarine** | Sea | Anti-Sub | 70 m | 8900 | 610 / 270 | stealth torpedoes  |
 
-**Logistics Depot - T3 (1 units)**
+**Logistics Depot - T3 (2 units)**
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Convoy Rig** | Land | Logistics Carrier | 8 m | 3250 | 140 / 65 | 12 metal per trip `[Carries 12]` |
+| **Convoy Rig** | Land | Logistics Carrier | 8 m | 3250 | 140 / 65 | 12 metal per trip `[Carries 12]` `[GENERAL]` |
+| **Ore Freighter Rig** | Land | Logistics Carrier | 8 m | 3400 | 150 / 50 | heavy ore + refined metal convoy `[Carries 14]` `[METAL SUPPLY]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -441,7 +443,7 @@ Balanced combined arms: reliable ballistic/kinetic firepower, adaptable modular 
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Mega Hauler** | Land | Logistics Carrier | 14 m | 10100 | 360 / 220 | 24 metal per trip `[Carries 24]` |
+| **Mega Hauler** | Land | Logistics Carrier | 14 m | 10100 | 360 / 220 | 24 metal per trip `[Carries 24]` `[GENERAL]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -496,7 +498,7 @@ Balanced combined arms: reliable ballistic/kinetic firepower, adaptable modular 
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Planet-Crawler Convoy** | Land | Logistics Carrier | 30 m | 43200 | 1450 / 1000 | 48 metal per trip `[Carries 48]` |
+| **Planet-Crawler Convoy** | Land | Logistics Carrier | 30 m | 43200 | 1450 / 1000 | 48 metal per trip `[Carries 48]` `[GENERAL]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -559,6 +561,12 @@ Directed-energy lasers, plasma and particle beams; superior overlapping Fresnel 
 | **Sonar Pulse Cutter** | Sea | Anti-Sub | 18 m | 1050 | 80 / 10 | pulse depth beams  |
 | **Aegis Buoy Cutter** | Sea | Mobile Shield | 18 m | 1050 | 110 / 10 | shield buoy boat `[Mobile Shield 1200]` |
 | **Glint Scout Boat** | Sea | Scout / Recon | 18 m | 480 | 40 / 5 | coastal recon  |
+
+**Logistics Depot - T1 (1 units)**
+
+| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
+|---|---|---|---|---|---|---|
+| **Metal Supply Skiff** | Air | Logistics Carrier | 3.6 m | 420 | 25 / 5 | ore + refined metal only `[Carries 3]` `[METAL SUPPLY]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -667,6 +675,12 @@ Directed-energy lasers, plasma and particle beams; superior overlapping Fresnel 
 | **Prism Bombard Ship** | Sea | Artillery | 70 m | 6250 | 670 / 300 | prism bombard  |
 | **Arc Tender** | Sea | Engineer | 70 m | 7150 | 550 / 250 | repairs and rearms  |
 | **Lumen Landing Hover** | Amphibious | Amphibious | 70 m | 9800 | 670 / 300 | energy landing craft  |
+
+**Logistics Depot - T3 (1 units)**
+
+| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
+|---|---|---|---|---|---|---|
+| **Prism Ore Skiff** | Air | Logistics Carrier | 8 m | 3100 | 160 / 60 | prism-hulled ore skiff `[Carries 9]` `[METAL SUPPLY]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -827,11 +841,12 @@ Dominant VTOL, interceptor, gunship and strategic bomber air wing paired with al
 | **Reef Sub-Chaser** | Sea | Anti-Sub | 18 m | 1000 | 80 / 10 | depth charges  |
 | **Tide Skimmer Missile Boat** | Sea | Mobile Missile | 18 m | 840 | 90 / 10 | missile boat  |
 
-**Logistics Depot - T1 (1 units)**
+**Logistics Depot - T1 (2 units)**
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Cargo Airship** | Air | Logistics Carrier | 3.6 m | 370 | 20 / 0 | 1.5 metal per trip `[Carries 1]` |
+| **Cargo Airship** | Air | Logistics Carrier | 3.6 m | 370 | 20 / 0 | 1.5 metal per trip `[Carries 1]` `[GENERAL]` |
+| **Metal Supply Airship** | Air | Logistics Carrier | 3.6 m | 400 | 25 / 0 | ore + refined metal only `[Carries 2]` `[METAL SUPPLY]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -893,7 +908,7 @@ Dominant VTOL, interceptor, gunship and strategic bomber air wing paired with al
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Skybarge Hauler** | Air | Logistics Carrier | 5 m | 980 | 50 / 15 | 3 metal per trip `[Carries 3]` |
+| **Skybarge Hauler** | Air | Logistics Carrier | 5 m | 980 | 50 / 15 | 3 metal per trip `[Carries 3]` `[GENERAL]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -947,11 +962,12 @@ Dominant VTOL, interceptor, gunship and strategic bomber air wing paired with al
 | **Stormbreaker Bombard Ship** | Sea | Artillery | 70 m | 5900 | 670 / 300 | bombard  |
 | **Skydeck Escort Carrier** | Sea | Transport | 70 m | 10100 | 490 / 220 | drone carrier  |
 
-**Logistics Depot - T3 (1 units)**
+**Logistics Depot - T3 (2 units)**
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Cloudfreighter** | Air | Logistics Carrier | 8 m | 2750 | 140 / 65 | 6 metal per trip `[Carries 6]` |
+| **Cloudfreighter** | Air | Logistics Carrier | 8 m | 2750 | 140 / 65 | 6 metal per trip `[Carries 6]` `[GENERAL]` |
+| **Ore Cloudbarge** | Air | Logistics Carrier | 8 m | 2900 | 150 / 50 | bulk ore airship `[Carries 7]` `[METAL SUPPLY]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -1007,7 +1023,7 @@ Dominant VTOL, interceptor, gunship and strategic bomber air wing paired with al
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Stratus Freight Zeppelin** | Air | Logistics Carrier | 14 m | 8550 | 360 / 220 | 12 metal per trip `[Carries 12]` |
+| **Stratus Freight Zeppelin** | Air | Logistics Carrier | 14 m | 8550 | 360 / 220 | 12 metal per trip `[Carries 12]` `[GENERAL]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -1061,7 +1077,7 @@ Dominant VTOL, interceptor, gunship and strategic bomber air wing paired with al
 
 | Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
 |---|---|---|---|---|---|---|
-| **Jetstream Mega-Airship** | Air | Logistics Carrier | 30 m | 36700 | 1450 / 1000 | 24 metal per trip `[Carries 24]` |
+| **Jetstream Mega-Airship** | Air | Logistics Carrier | 30 m | 36700 | 1450 / 1000 | 24 metal per trip `[Carries 24]` `[GENERAL]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
@@ -1125,12 +1141,6 @@ Dyson Sphere Program-style dense industrial automation, high-throughput rail fre
 | **Rivet Mortar Boat** | Sea | Artillery | 18 m | 1150 | 90 / 10 | mortar boat  |
 | **Scout Tug** | Sea | Scout / Recon | 18 m | 660 | 40 / 5 | scout  |
 
-**Logistics Depot - T1 (1 units)**
-
-| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
-|---|---|---|---|---|---|---|
-| **Armored Freight Train** | Land | Logistics Carrier | 3.6 m | 540 | 20 / 0 | 10 metal per trip `[Carries 10]` |
-
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
 | **T1 Basic Metal Extractor** | Economy | - | Armored extractor. |
@@ -1187,12 +1197,6 @@ Dyson Sphere Program-style dense industrial automation, high-throughput rail fre
 | **Rocket Barge** | Sea | Mobile Missile | 30 m | 3300 | 250 / 75 | rocket barge  |
 | **Dock Tender** | Sea | Engineer | 30 m | 3500 | 200 / 60 | tender  |
 
-**Logistics Depot - T2 (1 units)**
-
-| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
-|---|---|---|---|---|---|---|
-| **Heavy Freight Train** | Land | Logistics Carrier | 5 m | 1450 | 50 / 15 | 20 metal per trip `[Carries 20]` |
-
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
 | **T2 Industrial Extractor** | Economy | - | 2.2x extraction. |
@@ -1244,12 +1248,6 @@ Dyson Sphere Program-style dense industrial automation, high-throughput rail fre
 | **Dredger Hunter Sub** | Sea | Anti-Sub | 70 m | 11150 | 610 / 270 | hunter sub  |
 | **Landing Barge** | Sea | Transport | 70 m | 14850 | 490 / 220 | landing barge  |
 
-**Logistics Depot - T3 (1 units)**
-
-| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
-|---|---|---|---|---|---|---|
-| **Ore Express** | Land | Logistics Carrier | 8 m | 4050 | 140 / 65 | 40 metal per trip `[Carries 40]` |
-
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
 | **T3 Deep-Core Mantle Extractor** | Economy | - | 4.0x extraction. |
@@ -1299,12 +1297,6 @@ Dyson Sphere Program-style dense industrial automation, high-throughput rail fre
 | **Colossus Siege Ship** | Sea | Artillery | 60.5 m | 26950 | 1750 / 1050 | colossus siege  |
 | **Rocket Cruiser** | Sea | Mobile Missile | 60.5 m | 28900 | 1750 / 1050 | rocket cruiser  |
 
-**Logistics Depot - T4 (1 units)**
-
-| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
-|---|---|---|---|---|---|---|
-| **Mega Freight Train** | Land | Logistics Carrier | 14 m | 12600 | 360 / 220 | 80 metal per trip `[Carries 80]` |
-
 | Building | Category | Factory role | Notes |
 |---|---|---|---|
 | **Mega Assembler** | Production | - | Builds sub-experimentals. |
@@ -1352,12 +1344,6 @@ Dyson Sphere Program-style dense industrial automation, high-throughput rail fre
 | **Skyshredder Flak Platform** | Sea | Flak | 126.5 m | 140250 | 5750 / 4000 | flak platform  |
 | **Titan Siege Platform** | Sea | Artillery | 126.5 m | 115500 | 7050 / 4950 | titan siege  |
 | **Deepforge Sub Carrier** | Sea | Anti-Sub | 126.5 m | 148500 | 6400 / 4500 | sub carrier  |
-
-**Logistics Depot - T5 (1 units)**
-
-| Unit | Domain | Role | Size | HP | Cost (metal / alloy) | Notes |
-|---|---|---|---|---|---|---|
-| **Planet-Loop Rail Behemoth** | Land | Logistics Carrier | 30 m | 54000 | 1450 / 1000 | 160 metal per trip `[Carries 160]` |
 
 | Building | Category | Factory role | Notes |
 |---|---|---|---|

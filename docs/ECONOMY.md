@@ -52,7 +52,7 @@ offshore extractors and coastal shipyards.
 ## 4. Faction logistics (`FactionTypes.LogisticsMode`) - no conveyor belts
 
 Extractors first push ore into the storages next to them. Ore then travels between buildings over a
-**faction-specific route** (`scripts/resources/logistics_link.gd`). One parallel batch on the `SimScheduler`
+**faction-specific route** (physical carriers (`logistics_unit.gd` / `logistics_network.gd`; the legacy `logistics_link.gd` stream routes were removed)). One parallel batch on the `SimScheduler`
 advances every carrier on every route.
 
 | Faction | Mode | Carrier | Capacity / trip | Dispatch | Speed | Max route | Terrain rule |
@@ -67,7 +67,7 @@ because they're the only carrier that can supply extractors behind a ridge or ou
 
 **Logistics Depots** (`FactoryRole.LOGISTICS_DEPOT`) build the faction's carrier: Truck Depot -> Haul Truck,
 Airship Dock -> Cargo Airship, Rail Yard -> Freight Train. Each carrier adds **+5 %** capacity to every route of that
-mode (cap +50 %, `LogisticsLink.apply_fleet`).
+mode (cap +50 %, removed: carriers are physical units now).
 
 ### Helios Monolith (`all_in_one_facility.gd`, `BuildingType.MONOLITH`)
 

@@ -193,11 +193,16 @@ func dispatch() -> int:
 		var best: LogisticsUnit = null
 		var bd := INF
 		for u in idle:
+			if not u.accepts_kind(r.kind):
+				continue      # METAL_SUPPLY carriers never take alloy jobs
 			var d := planet.great_circle_distance(u.position, src.position)
 			if d < bd:
 				bd = d
 				best = u
+		if best == null:
+			continue
 		idle.erase(best)
+		best._route_target = null
 		best.job = {"source": src, "dest": r.dest, "kind": r.kind, "amount": minf(r.amount, best.capacity), "priority": r.priority}
 		best.state = LogisticsUnit.State.TO_PICKUP
 		dispatch_log.append({"dest": r.dest, "kind": r.kind, "priority": r.priority})
@@ -233,13 +238,14 @@ func _tick_unit(u: LogisticsUnit, dt: float) -> void:
 		S.IDLE:
 			u.move_target = null
 			if u.home != null and is_instance_valid(u.home) and planet.great_circle_distance(u.position, u.home.position) > u.reach_of(u.home) + 4.0:
-				u.travel_to(u.home.position, dt)
+				u.go_to(u.home, dt)
 		S.TO_PICKUP:
 			var src = u.job.get("source")
 			if not _valid(src) or not _valid(u.job.dest):
 				_abort(u)
 				return
-			if u.near(src) or u.travel_to(src.position, dt):
+			if u.near(src) or u.go_to(src, dt):
+				u.arrived_at(src)
 				u.state = S.LOADING
 				u.timer = LogisticsUnit.LOAD_TIME
 		S.LOADING:
@@ -262,7 +268,8 @@ func _tick_unit(u: LogisticsUnit, dt: float) -> void:
 			if not _valid(dest):
 				_abort(u)
 				return
-			if u.near(dest) or u.travel_to(dest.position, dt):
+			if u.near(dest) or u.go_to(dest, dt):
+				u.arrived_at(dest)
 				u.state = S.UNLOADING
 				u.timer = LogisticsUnit.UNLOAD_TIME
 		S.UNLOADING:

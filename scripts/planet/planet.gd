@@ -25,6 +25,9 @@ const TERRAIN_SPEED := [1.0, 1.0, 1.0, 0.8, 0.75, 0.6]
 static var _cache := {}
 
 var _mesh_built := false
+## Truck-built RoadNetwork / Ironclad RailNetwork living on this planet (set by main / tests).
+var road_network: RoadNetwork = null
+var rail_network: RailNetwork = null
 var atmosphere: MeshInstance3D
 var surface: MeshInstance3D
 var forest: ForestScatter

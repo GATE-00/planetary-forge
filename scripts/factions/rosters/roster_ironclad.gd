@@ -134,14 +134,7 @@ static func units() -> Array:
 		_u("is_yrd5_skyshredder_flak_platform", "Skyshredder Flak Platform", 5, S, YRD, UR.FLAK, 5750, 4000, 140250, "Flak - flak platform"),
 		_u("is_yrd5_titan_siege_platform", "Titan Siege Platform", 5, S, YRD, UR.ARTILLERY, 7050, 4950, 115500, "Artillery - titan siege"),
 		_u("is_yrd5_deepforge_sub_carrier", "Deepforge Sub Carrier", 5, S, YRD, UR.ANTI_SUB, 6400, 4500, 148500, "Anti-sub - sub carrier"),
-	# --- DEP T1 ---
-		_u("is_freight_train", "Armored Freight Train", 1, L, DEP, UR.LOGISTICS_CARRIER, 20, 0, 540, "Logistics - 10 metal per trip", {"carrier_mode": LM.RAIL_TRACK, "carrier_capacity": 10}),
-	# --- DEP T2 ---
-		_u("is_dep2_heavy_freight_train", "Heavy Freight Train", 2, L, DEP, UR.LOGISTICS_CARRIER, 50, 15, 1450, "Logistics - 20 metal per trip", {"carrier_mode": LM.RAIL_TRACK, "carrier_capacity": 20}),
-	# --- DEP T3 ---
-		_u("is_dep3_ore_express", "Ore Express", 3, L, DEP, UR.LOGISTICS_CARRIER, 140, 65, 4050, "Logistics - 40 metal per trip", {"carrier_mode": LM.RAIL_TRACK, "carrier_capacity": 40}),
-	# --- DEP T4 ---
-		_u("is_dep4_mega_freight_train", "Mega Freight Train", 4, L, DEP, UR.LOGISTICS_CARRIER, 360, 220, 12600, "Logistics - 80 metal per trip", {"carrier_mode": LM.RAIL_TRACK, "carrier_capacity": 80}),
-	# --- DEP T5 ---
-		_u("is_dep5_planet_loop_rail_behemoth", "Planet-Loop Rail Behemoth", 5, L, DEP, UR.LOGISTICS_CARRIER, 1450, 1000, 54000, "Logistics - 160 metal per trip", {"carrier_mode": LM.RAIL_TRACK, "carrier_capacity": 160}),
+	# --- DEP: none. Ironclad trains are NOT buildable units - every Logistics Station owns
+	#     upgradeable train bays (1 train per bay) and freight cars (FactoryBuilding.upgrade_train_bays /
+	#     upgrade_train_cars); even-numbered bays run dedicated METAL SUPPLY bay trains. ---
 	]

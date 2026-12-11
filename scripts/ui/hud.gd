@@ -19,7 +19,7 @@ const TABS := {
 		["Barracks", "factory", 0], ["Vehicle Fac.", "factory", 1], ["Airfield", "factory", 2],
 		["Shipyard", "factory", 3], ["Logi Depot", "factory", 4]],
 	"LOGISTICS": [
-		["Metal Route", "link", 0], ["Upgrade Extr.", "upgrade", 0], ["Delete Selected", "delete", 0]],
+		["Lay Rail (Ore)", "rail", 0], ["Upgrade Extr.", "upgrade", 0], ["Delete Selected", "delete", 0]],
 	"UNITS": [
 		["Infantry Bn", "unit", "infantry"], ["Tank", "unit", "tank"], ["Spider Bot", "unit", "spider"],
 		["VTOL Gunship", "unit", "air"], ["Frigate", "unit", "naval"]],
@@ -66,6 +66,12 @@ var factory_panel: PanelContainer
 var factory_title: Label
 var factory_sub: Label
 var factory_upgrade_btn: Button
+## Ironclad Logistics Station: train bay / car upgrades (instead of a train build button).
+var station_box: VBoxContainer
+var train_bays_label: Label
+var train_bay_btn: Button
+var train_cars_label: Label
+var train_car_btn: Button
 var factory_list: ItemList
 var factory_list_ids: Array[String] = []     ## ItemList index -> unit id ("" for tier headers)
 var _factory_sig := ""
@@ -313,6 +319,19 @@ func _build_factory_panel(root: Control) -> void:
 	factory_sub.add_theme_color_override("font_color", Color("8fb3cc"))
 	vb.add_child(factory_sub)
 	factory_upgrade_btn = _btn(vb, "Upgrade", _on_factory_upgrade, "Upgrade this building in place: keeps every lower-tier unit")
+	station_box = VBoxContainer.new()
+	station_box.visible = false
+	vb.add_child(station_box)
+	train_bays_label = Label.new()
+	train_bays_label.add_theme_font_size_override("font_size", 12)
+	train_bays_label.add_theme_color_override("font_color", Palette.AMBER)
+	station_box.add_child(train_bays_label)
+	train_bay_btn = _btn(station_box, "+ Add Train Bay", func(): _station_cmd("train_bay"), "Adds a bay: exactly 1 more station-owned train")
+	train_cars_label = Label.new()
+	train_cars_label.add_theme_font_size_override("font_size", 12)
+	train_cars_label.add_theme_color_override("font_color", Palette.CYAN)
+	station_box.add_child(train_cars_label)
+	train_car_btn = _btn(station_box, "+ Add Train Car", func(): _station_cmd("train_car"), "Adds a freight car to every train (cargo scales per car)")
 	factory_list = ItemList.new()
 	factory_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	factory_list.add_theme_font_size_override("font_size", 11)
@@ -325,6 +344,24 @@ func _selected_factory() -> FactoryBuilding:
 	if sel != null and is_instance_valid(sel) and sel is FactoryBuilding:
 		return sel
 	return null
+
+
+func _station_cmd(kind: String) -> void:
+	var f := _selected_factory()
+	if f != null and f.has_meta("net_id"):
+		main.request_command({"type": kind, "id": int(f.get_meta("net_id"))})
+
+
+func _refresh_station(f: FactoryBuilding) -> void:
+	station_box.visible = f.is_rail_station()
+	if not station_box.visible:
+		return
+	train_bays_label.text = "Train Bays: %d / %d (1 train/bay)   trains %d" % [f.train_bays, f.max_train_bays, f.active_trains.size()]
+	train_bay_btn.text = "+ Add Train Bay  (%d metal)" % roundi(FactoryBuilding.BAY_COST_METAL) if f.train_bays < f.max_train_bays else "Train bays maxed"
+	train_bay_btn.disabled = f.train_bays >= f.max_train_bays
+	train_cars_label.text = "Train Cars: %d / %d   cargo %d per train" % [f.train_cars, f.max_train_cars, roundi(f.train_capacity())]
+	train_car_btn.text = "+ Add Train Car  (%d metal)" % roundi(FactoryBuilding.CAR_COST_METAL) if f.train_cars < f.max_train_cars else "Train cars maxed"
+	train_car_btn.disabled = f.train_cars >= f.max_train_cars
 
 
 func _on_factory_upgrade() -> void:
@@ -351,6 +388,7 @@ func _refresh_factory_panel() -> void:
 	factory_panel.visible = f != null
 	if f == null:
 		return
+	_refresh_station(f)
 	var sig := "%d|%d|%d|%d|%s|%d|%.0f" % [f.get_instance_id(), f.tech_tier, f.factory_role, f.faction_id, str(f.upgrading), f.queue.size(), f.upgrade_progress]
 	var cost := f.next_upgrade_cost()
 	factory_title.text = "%s  -  Tier %d / %d" % [FactoryBuilding.ROLE_NAMES[f.factory_role].to_upper(), f.tech_tier, f.max_tier]
@@ -373,6 +411,10 @@ func _refresh_factory_panel() -> void:
 	factory_list.clear()
 	factory_list_ids.clear()
 	var by_tier := f.get_available_units_by_tier()
+	if f.is_rail_station():
+		var hh := factory_list.add_item("Trains are station bays - use + Add Train Bay / + Add Train Car", null, false)
+		factory_list.set_item_custom_fg_color(hh, Palette.AMBER)
+		factory_list_ids.append("")
 	for t in range(1, f.tech_tier + 1):
 		var us: Array = by_tier[t]
 		var h := factory_list.add_item("== T%d  (%d units) ==" % [t, us.size()], null, false)
@@ -503,9 +545,15 @@ func status_lines(u: UnitBase) -> Array[String]:
 			if not lu.is_empty():
 				var states: Array[String] = []
 				for x in lu:
-					states.append(LogisticsUnit.STATE_NAMES[x.state])
+					states.append("%s [%s]" % [LogisticsUnit.STATE_NAMES[x.state], x.specialty_name()])
 				out.append("LOGISTICS UNITS %d: %s" % [lu.size(), ", ".join(states)])
+		if b is FactoryBuilding and b.is_rail_station():
+			out.append("[color=#ffc238]Train Bays: %d / %d (1 train/bay)  Train Cars: %d / %d[/color]" % [b.train_bays, b.max_train_bays, b.train_cars, b.max_train_cars])
+	elif u is LogisticsUnit:
+		out.append("[color=#38d9ff][%s][/color] %s  cargo %d/%d%s" % [u.specialty_name(), u.display_name, roundi(u.cargo), roundi(u.capacity),
+				("  " + u.rail_status) if u.rail_status != "" else ""])
 	elif u is ConstructorUnit:
+		out.append(u.cargo_text())
 		for k in [ResourceTypes.Kind.REFINED_METAL, ResourceTypes.Kind.ALLOY_COMPONENTS]:
 			out.append("%s %d/%d%s" % [ResourceTypes.SHORT[k].capitalize(), roundi(u.internal_amount(k)), roundi(u.internal_capacity_of(k)),
 					"  [color=#ff5a4a]URGENT[/color]" if u.is_urgent(k) else ""])
@@ -556,7 +604,7 @@ func _activate(item: Array) -> void:
 		"build": main.begin_placing(item[2])
 		"factory": main.begin_placing(B.FACTORY, item[2])
 		"unit": main.begin_placing_unit(item[2])
-		"link": main.begin_link_mode()
+		"rail": main.begin_rail_mode()
 		"delete": main.delete_selected()
 		"upgrade":
 			if main.selected is MassExtractor:
@@ -706,8 +754,8 @@ func _refresh() -> void:
 	elif main.placing_type >= 0:
 		tool_label.text = "Placing: %s blueprint - %s (LMB place, Shift queue, RMB / Esc cancel)" % [BuildingBase.TYPE_NAMES[main.placing_type],
 				"VALID" if main.ghost != null and main.ghost.valid else "BLOCKED"]
-	elif main.link_mode:
-		tool_label.text = "Link: click source building" if main.link_source == null else "Link: click target building"
+	elif main.rail_mode:
+		tool_label.text = "Lay rail track (costs raw ore): click first facility" if main.rail_source == null else "Lay rail track: click second facility  [%s]" % (main.rails.last_error if main.rails != null else "")
 	elif main.order_mode != "":
 		tool_label.text = "%s: left-click destination (Shift queues, Esc / RMB cancels)" % ({"attack_move": "ATTACK-MOVE", "patrol": "PATROL", "assist": "ASSIST (click friendly site / factory / unit)"}.get(main.order_mode, main.order_mode.to_upper()))
 	else:

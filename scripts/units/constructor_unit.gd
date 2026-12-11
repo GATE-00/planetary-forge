@@ -10,7 +10,11 @@ const REPAIR_HP_PER_METAL := 40.0
 var build_rate := 6.0                  ## metal/s of build power
 var build_range := 9.0                 ## surface distance to the target's footprint edge
 var internal_storage := {ResourceTypes.Kind.REFINED_METAL: 60.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 20.0}
+## BASE (standard-faction) capacity; the effective capacity applies the faction multiplier.
 var internal_capacity := {ResourceTypes.Kind.REFINED_METAL: 60.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 20.0}
+## Ironclad (train faction) and Helios (Monolith faction) constructors carry 2x internal storage.
+const BOOSTED_STORAGE_MULT := 2.0
+var _storage_filled := false
 var beam: MeshInstance3D
 var beam_active := false
 var beam_color := Color(0.3, 0.95, 1.0)
@@ -38,8 +42,32 @@ func internal_amount(kind: int) -> float:
 	return internal_storage.get(kind, 0.0)
 
 
+static func storage_multiplier_for(fid: int) -> float:
+	if fid == FactionTypes.FactionId.IRONCLAD_SYNDICATE or fid == FactionTypes.FactionId.HELIOS_ASCENDANCY:
+		return BOOSTED_STORAGE_MULT
+	return 1.0
+
+
+func storage_multiplier() -> float:
+	return storage_multiplier_for(faction_id)
+
+
 func internal_capacity_of(kind: int) -> float:
-	return internal_capacity.get(kind, 0.0)
+	return internal_capacity.get(kind, 0.0) * storage_multiplier()
+
+
+## Spawn stock: fill internal storage to the faction-scaled capacity (called once when entering play).
+func apply_faction_storage() -> void:
+	_storage_filled = true
+	for k in internal_capacity:
+		internal_storage[k] = internal_capacity_of(k)
+
+
+func cargo_text() -> String:
+	var m := ResourceTypes.Kind.REFINED_METAL
+	var a := ResourceTypes.Kind.ALLOY_COMPONENTS
+	return "Cargo: %d/%d Metal, %d/%d Alloy%s" % [roundi(internal_amount(m)), roundi(internal_capacity_of(m)),
+			roundi(internal_amount(a)), roundi(internal_capacity_of(a)), "  (x2 faction storage)" if storage_multiplier() > 1.0 else ""]
 
 
 ## Take up to `amount` from the internal storage. Returns the amount drawn.
@@ -191,6 +219,8 @@ func _make_beam() -> void:
 
 
 func _ready() -> void:
+	if not _storage_filled:
+		apply_faction_storage()
 	_make_beam()
 	if has_custom_model():
 		return
@@ -213,6 +243,7 @@ func _build_engineer_model() -> void:
 func info_lines() -> Array[String]:
 	var l := super.info_lines()
 	l.append("Build power: %.1f metal/s   range %.0f m" % [build_rate, build_range])
+	l.append(cargo_text())
 	l.append("Internal: Metal %d/%d  Alloy %d/%d" % [roundi(internal_amount(ResourceTypes.Kind.REFINED_METAL)),
 			roundi(internal_capacity_of(ResourceTypes.Kind.REFINED_METAL)), roundi(internal_amount(ResourceTypes.Kind.ALLOY_COMPONENTS)),
 			roundi(internal_capacity_of(ResourceTypes.Kind.ALLOY_COMPONENTS))])

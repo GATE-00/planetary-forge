@@ -149,15 +149,57 @@ func is_alive() -> bool:
 	return hp > 0.0
 
 
+## Ground units (land / amphibious, not flying) use roads: 2.5x speed + road-prioritized pathing.
+func is_ground_unit() -> bool:
+	return (domain == UnitDomain.LAND or domain == UnitDomain.AMPHIBIOUS) and surface_offset() <= 0.01
+
+
+## 2.5x (RoadNetwork.ROAD_SPEED_MULTIPLIER) on a paved road for every ground unit, else 1.0.
+func road_speed_multiplier(at: Variant = null) -> float:
+	if planet == null or planet.road_network == null or not is_ground_unit():
+		return 1.0
+	return planet.road_network.speed_multiplier_at(position if at == null else at)
+
+
+## Current movement speed (m/s) including terrain and road multipliers.
+func effective_move_speed() -> float:
+	var t := planet.terrain_speed_multiplier(self, position) if planet != null else 1.0
+	return move_speed * t * road_speed_multiplier()
+
+
+## Road-aware waypoints toward move_target (recomputed when the destination moves > REPATH_DIST).
+const REPATH_DIST := 6.0
+var road_path: Array[Vector3] = []
+var _road_path_dest: Variant = null
+
+
+func _next_waypoint(target: Vector3) -> Vector3:
+	if planet == null or planet.road_network == null or not is_ground_unit() or planet.road_network.node_count() == 0:
+		road_path.clear()
+		_road_path_dest = null
+		return target
+	if _road_path_dest == null or planet.great_circle_distance(_road_path_dest, target) > REPATH_DIST:
+		road_path = planet.road_network.compute_path(position, target)
+		_road_path_dest = target
+	while road_path.size() > 1 and planet.great_circle_distance(position, road_path[0]) < 1.0:
+		road_path.pop_front()
+	if road_path.is_empty():
+		return target
+	if road_path.size() == 1:
+		return target
+	return road_path[0]
+
+
 ## Advance toward move_target along the great circle. Returns true while moving.
 func step_move(dt: float) -> bool:
 	if planet == null or move_target == null:
 		velocity = Vector3.ZERO
+		_road_path_dest = null
 		return false
 	var target: Vector3 = move_target
 	var old := position
-	var step := move_speed * planet.terrain_speed_multiplier(self, position) * dt
-	var next := SimScheduler.steer_point(position, target, step, planet.radius)
+	var step := effective_move_speed() * dt
+	var next := SimScheduler.steer_point(position, _next_waypoint(target), step, planet.radius)
 	if not planet.can_unit_traverse(self, next):
 		blocked = true
 		move_target = null

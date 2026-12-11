@@ -135,4 +135,7 @@ static func units() -> Array:
 		_u("ha_yrd5_dawnlance_aa_battleship", "Dawnlance AA Battleship", 5, S, YRD, UR.ANTI_AIR, 5750, 4000, 95050, "Anti-air - dawnlance AA", {"personal_shield": 23750}),
 		_u("ha_yrd5_prismatic_bombard_barge", "Prismatic Bombard Barge", 5, S, YRD, UR.ARTILLERY, 7050, 4950, 83150, "Artillery - planetary prism bombard", {"personal_shield": 20800}),
 		_u("ha_yrd5_tidelight_hunter", "Tidelight Hunter", 5, S, YRD, UR.ANTI_SUB, 6400, 4500, 106900, "Anti-sub - deep plasma hunter", {"personal_shield": 26700}),
+	# --- DEP: dedicated METAL SUPPLY hover skiffs (raw ore + refined metal only) ---
+		_u("ha_dep1_metal_supply_skiff", "Metal Supply Skiff", 1, A, DEP, UR.LOGISTICS_CARRIER, 25, 5, 420, "Metal supply - ore + refined metal only", {"carrier_mode": LM.ALL_IN_ONE, "carrier_capacity": 3, "logistics_specialty": "metal_supply"}),
+		_u("ha_dep3_prism_ore_skiff", "Prism Ore Skiff", 3, A, DEP, UR.LOGISTICS_CARRIER, 160, 60, 3100, "Metal supply - prism-hulled ore skiff", {"carrier_mode": LM.ALL_IN_ONE, "carrier_capacity": 9, "logistics_specialty": "metal_supply"}),
 	]

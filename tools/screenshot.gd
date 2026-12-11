@@ -12,7 +12,7 @@ var _main: Node
 # [file name, camera preset, optional explicit zoom override]
 var _shots := [["base", 3, 0.0], ["forge_titan", 4, 0.0], ["strategic_crt", 5, 760.0], ["terrain_biomes", 6, 0.0], ["orbit", 5, 0.0], ["infantry", 1, 0.0], ["tank", 2, 0.0],
 		["rts_combat", 3, 0.0, "_setup_combat"], ["buildings_closeup", 3, 0.0, "_setup_buildings"], ["industry_closeup", 3, 0.0, "_setup_industry"],
-		["construction_wireframe", 3, 0.0, "_setup_construction"], ["playable_hud", 3, 0.0, "_setup_playable_hud"]]
+		["construction_wireframe", 3, 0.0, "_setup_construction"], ["playable_hud", 3, 0.0, "_setup_playable_hud"], ["roads_and_trains", 3, 0.0, "_setup_roads_and_trains"]]
 var _idx := 0
 var _out := "/tmp/shots"
 
@@ -177,3 +177,27 @@ func _setup_playable_hud() -> void:
 	_main.camera.pitch = 0.75
 	_main.camera.yaw = 0.6
 	_main.camera.focus_on(bar.position.normalized(), 70.0)
+
+
+## Truck-laid roads with units driving on them + the Ironclad Logistics Station's multi-car bay trains on rail.
+func _setup_roads_and_trains() -> void:
+	var m := _main
+	m.manager.energy_stored = m.manager.ENERGY_BANK_CAP
+	m.roads.lay_road(m.P(-56, -10), m.P(-8, -12))
+	m.roads.lay_road(m.P(-8, -12), m.P(22, -30))
+	for i in 240:
+		m.manager.step(0.1)          # haul trucks pave + deliver, bay trains roll along the track
+		for lu in m.logistics.units:
+			if is_instance_valid(lu):
+				lu._update_cars()
+	m.roads.rebuild_mesh()
+	for i in 3:
+		var t: TankUnit = m.spawn_tank(m.P(-6 + i * 7.0, -14 - i * 4.0), 0)
+		t.issue_order(UnitBase.Order.MOVE, m.P(24, -31))
+		for k in 30:
+			t.order_tick(0.1, [])
+	var st: FactoryBuilding = m.showcase["rail_station"]
+	var tr: Node3D = st.active_trains[0] if not st.active_trains.is_empty() else st
+	var mid: Vector3 = (tr.position.normalized() * 2.0 + st.position.normalized()).normalized()
+	m.camera.focus_on((mid + m.P(-8, -12).normalized() * 0.5).normalized(), 62.0, 2.0)
+	m.camera.pitch = 0.62

@@ -151,4 +151,7 @@ static func units() -> Array:
 		_u("tv_dep4_mega_hauler", "Mega Hauler", 4, L, DEP, UR.LOGISTICS_CARRIER, 360, 220, 10100, "Logistics - 24 metal per trip", {"carrier_mode": LM.TRUCK_ROUTE, "carrier_capacity": 24}),
 	# --- DEP T5 ---
 		_u("tv_dep5_planet_crawler_convoy", "Planet-Crawler Convoy", 5, L, DEP, UR.LOGISTICS_CARRIER, 1450, 1000, 43200, "Logistics - 48 metal per trip", {"carrier_mode": LM.TRUCK_ROUTE, "carrier_capacity": 48}),
+	# --- DEP: dedicated METAL SUPPLY carriers (raw ore + refined metal only) ---
+		_u("tv_dep1_metal_supply_truck", "Metal Supply Truck", 1, L, DEP, UR.LOGISTICS_CARRIER, 25, 0, 460, "Metal supply - ore + refined metal only, paves roads", {"carrier_mode": LM.TRUCK_ROUTE, "carrier_capacity": 4, "logistics_specialty": "metal_supply"}),
+		_u("tv_dep3_ore_freighter_rig", "Ore Freighter Rig", 3, L, DEP, UR.LOGISTICS_CARRIER, 150, 50, 3400, "Metal supply - heavy ore + refined metal convoy", {"carrier_mode": LM.TRUCK_ROUTE, "carrier_capacity": 14, "logistics_specialty": "metal_supply"}),
 	]
