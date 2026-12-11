@@ -9,8 +9,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.MASS_STORAGE
 	display_name = "Mass Storage"
-	footprint_radius = 4.0
-	scale_meters = 7.0
+	footprint_radius = 2.0
+	scale_meters = 5.0
 	max_hp = 450.0
 	armor = 8.0
 	accepts = [ResourceTypes.Kind.RAW_ORE, ResourceTypes.Kind.REFINED_MASS, ResourceTypes.Kind.COMPONENTS]

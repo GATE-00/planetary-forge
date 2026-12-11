@@ -18,18 +18,25 @@ Armor uses PBR `StandardMaterial3D` with `metallic ≈ 0.75`, `roughness ≈ 0.3
 emissive materials that feed the WorldEnvironment glow.
 
 ## Planet & sky
-* `shaders/planet_surface.gdshader` — procedural continents (rock / olive plains / snow caps), weathering noise and
-  industrial plating with faint cyan seams. The mesh stays an exact sphere (gameplay math depends on it).
+* `shaders/planet_surface.gdshader` — procedural continents (rock / olive plains / snow caps), fine weathering noise and
+  ~4 m industrial plating with faint cyan seams. The mesh stays an exact sphere (gameplay math depends on it).
 * `shaders/atmosphere.gdshader` — slightly larger sphere with a Fresnel limb glow (blue-white, warmed on the sun side).
 * `shaders/starfield_sky.gdshader` — space skybox with nebulae and stars.
 * Warm golden-hour `DirectionalLight3D` with shadows, cool ambient fill, filmic tonemap, glow/bloom.
 
 ## Units & structures
-* Forge Titan: four-legged siege walker with knee armor, chassis light-strips, armored shoulder pauldrons carrying
-  **twin heavy cannons**, a glowing cyan **reactor ring** around an amber core, dorsal superstructure with a rotating
-  amber **halo**, and a hovering **orbital ring-ship** escort.
-* Shield Generators and the Titan render `shaders/fresnel_shield.gdshader` domes: faint fill, crisp rim, scanning band;
-  overlapping domes read as perimeter bubbles.
+* **Armor shader** `shaders/unit_armor.gdshader`: procedural panel-line seams with normal perturbation, metallic ~0.82,
+  roughness 0.28–0.42 with per-panel variation, subtle rim sheen, optional glowing accents.
+* **Forge Titan** (60 m): sculpted winged heavy experimental mech — 8-blade swept dorsal wing-fin array with glowing
+  energy edges, articulated tapered legs with knee guards and blue-white thruster plumes, angled chest plates with a
+  recessed white-cyan reactor core, head crest with visor slit, layered pauldrons with missile/sensor pods, and dual
+  heavy arm plasma cannons with cooling fins and glowing muzzles.
+* **Tank**: sloped glacis wedge hull, tracks with road wheels, side skirts with reactive blocks, low-profile turret,
+  barrel with muzzle brake, glowing vents. **Infantry**: articulated armored trooper mesh (legs, torso, shoulder pads,
+  helmet, backpack, rifle) with visor accent, drawn by one MultiMesh.
+* Geometry helpers: `scripts/core/mesh_builder.gd` (beveled boxes, tapered prisms/cylinders, swept fins).
+* Shield Generators and the Titan render `shaders/fresnel_shield.gdshader` domes as delicate translucent shells:
+  very faint fill, thin crisp rim, so the structures inside stay clearly visible.
 * Adjacency links are glowing conduits (`shaders/conduit.gdshader`): amber extraction, cyan power/defense, green fortification.
 * Team accents: friendly = cyan, hostile = amber/red.
 
@@ -41,7 +48,7 @@ Dark slate (`#0f1620`) panels with metallic `#3a5570` borders.
 * Bottom-center: build tabs **BASIC / ADVANCED / LOGISTICS / EXPERIMENTALS**.
 
 ## Strategic CRT mode
-When zoomed out past 220 m the 3D scene is culled and replaced by a tinted CRT display with tactical symbols
+When zoomed out past 450 m the 3D scene is culled and replaced by a tinted CRT display with tactical symbols
 (`shaders/crt_strategic.gdshader`, `scripts/ui/strategic_overlay.gd`) — see ARCHITECTURE.md §9.
 
 Screenshots: `docs/screenshots/` (rendered headlessly with Mesa software GL via `tools/screenshot.gd`).

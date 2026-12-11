@@ -4,7 +4,7 @@ extends BuildingBase
 ## Adjacent Power Generators raise fire rate (+15% each, cap +60%); adjacent Fortified
 ## Walls raise HP/armor.
 
-const RANGE := 70.0
+const RANGE := 35.0
 const BASE_COOLDOWN := 0.6
 const DAMAGE := 25.0
 
@@ -19,8 +19,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.POINT_DEFENSE
 	display_name = "Point Defense Turret"
-	footprint_radius = 3.0
-	scale_meters = 8.0
+	footprint_radius = 1.5
+	scale_meters = 5.0
 	max_hp = 700.0
 	armor = 25.0
 	reset_stats()
@@ -103,7 +103,7 @@ func _ready() -> void:
 	add_torus(2.4, 2.8, Vector3(0, 3.1, 0), Palette.CYAN, null, 3.0)
 	head = Node3D.new()
 	head.position = Vector3(0, 4.0, 0)
-	add_child(head)
+	visual_root().add_child(head)
 	add_box(Vector3(3, 2, 3.4), Vector3.ZERO, Palette.OLIVE_STEEL, head)
 	barrel = add_cylinder(0.3, 0.3, 4.5, Vector3(0, 0.2, -3.2), Palette.OBSIDIAN, head)
 	barrel.rotation.x = PI / 2.0

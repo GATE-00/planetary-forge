@@ -1,7 +1,7 @@
 # Planetary Forge
 
 > A next-generation real-time strategy prototype: **planet-scale warfare on a real sphere**, **adjacency-boosted
-> fortifications**, **automated resource logistics**, **units from 1.8 m soldiers to 125 m experimentals**,
+> fortifications**, **automated resource logistics**, **units from 1.2 m soldiers to the 60 m winged Forge Titan**,
 > **host-based multiplayer with an open server browser** and a **multi-core simulation scheduler**.
 
 ![Base and Forge Titan](docs/screenshots/base.png)
@@ -22,9 +22,10 @@ headless mode for tests, `WorkerThreadPool` for multi-core, ENet multiplayer bui
 future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Current features
-* **Spherical planet** (R = 160 m): exact great-circle distance, surface snapping, tangent bases, analytic picking.
-* **Unit scale hierarchy**: 24-soldier infantry battalion (1.8 m soldiers, one `MultiMesh`), 7 m tank, 7–18 m
-  structures, **125 m "Forge Titan"** with reactor ring, twin cannons, halo and shield dome.
+* **Spherical planet** — a **42 km²** world (radius **1828.18 m**, `Planet.surface_area_km2()`): exact great-circle distance, surface snapping, tangent bases, analytic picking.
+* **Unit scale hierarchy**: 24-soldier infantry battalion (1.2 m armored troopers, one `MultiMesh`), 4.5 m tank, 5–11 m
+  structures, **60 m sculpted winged "Forge Titan"** (~50x a soldier, ~3 % of the planet radius) with dorsal wing-fin
+  array, thruster plumes, chest reactor and dual heavy arm cannons.
 * **SC:FA adjacency**: storage ➜ extractor (+12.5 % each, cap +50 %), power ➜ factory/smelter (+15 % speed, −10 % energy),
   power ➜ shield/turret, wall ➜ turret/shield (+15 % HP/armor), storage ➜ factory/smelter (−10 % mass cost). Live recalculation + glowing conduits.
 * **DSP-style automation**: deposits ➜ extractors ➜ storages ➜ conveyor links with visible packets ➜ smelter
@@ -34,8 +35,9 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
   pluggable master-server HTTP directory, search/filter. *(Command replication prototype — full state sync is next.)*
 * **Multi-core**: `SimScheduler` runs steering and logistics batches on `WorkerThreadPool` across all cores
   (HUD shows cores / parallel ms / jobs).
-* **Strategic CRT zoom mode**: zoom out past 220 m and 3D rendering is culled (simulation continues) in favour of a
+* **Strategic CRT zoom mode**: zoom out past 450 m and 3D rendering is culled (simulation continues) in favour of a
   CRT-shaded tactical-symbol display — large GPU/CPU savings at planet scale.
+* **Sculpted procedural unit art**: `shaders/unit_armor.gdshader` sci-fi metallic armor PBR (panel seams, rim sheen), beveled/tapered `ArrayMesh` geometry (`scripts/core/mesh_builder.gd`), optional `custom_model_scene` slot on `UnitBase` for future Blender `.glb` models.
 * **Dark-metal art direction** & slate RTS HUD — see [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md).
 
 ![Strategic CRT mode](docs/screenshots/strategic_crt.png)
@@ -45,7 +47,7 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
 |---|---|
 | RMB drag | Orbit camera |
 | W A S D | Pan over the surface |
-| Mouse wheel | Zoom 5 m ➜ 450 m (strategic CRT mode beyond 220 m) |
+| Mouse wheel | Zoom 6 m ➜ 4800 m (strategic CRT mode beyond 450 m, restored below ~420 m) |
 | 1 – 5 | Focus Infantry / Tank / Base / Titan / Orbital view |
 | LMB | Select; place the chosen structure/unit; pick link source/target |
 | Ctrl + LMB | Move order for the selected mobile unit |

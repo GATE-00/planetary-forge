@@ -62,7 +62,7 @@ func _ready() -> void:
 	camera.name = "Camera"
 	add_child(camera)
 	camera.current = true
-	camera.setup(planet, base_dir, 160.0)
+	camera.setup(planet, base_dir, 150.0)
 	populate_world()
 	swarm = DroneSwarm.new()
 	swarm.name = "DroneSwarm"
@@ -100,7 +100,7 @@ func _build_environment() -> void:
 	sun.light_color = Color("ffc98a")
 	sun.light_energy = 1.7
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 500.0
+	sun.directional_shadow_max_distance = 350.0
 	add_child(sun)
 	sun.look_at_from_position(Planet.SUN_DIRECTION.normalized() * 400.0, Vector3.ZERO)
 
@@ -166,27 +166,31 @@ func _apply_strategic(n: Node) -> void:
 
 # ---- world population --------------------------------------------------------------
 
+## Layout scale: the base is laid out on a compact grid so it reads as a dense cluster on the 42 km² planet.
+const LAYOUT := 0.5
+
+
 func populate_world() -> void:
 	# --- automated resource cluster ---
-	var ex_pos := P(-60, 0)
+	var ex_pos := P(-60 * LAYOUT, 0)
 	for off in [Vector2(0, 0), Vector2(-12, 14), Vector2(12, -16)]:
-		var n := ResourceNode.create(planet, ResourceNode.NodeKind.MASS_DEPOSIT, P(off.x, off.y, ex_pos), 1.5 if off == Vector2.ZERO else 1.0)
+		var n := ResourceNode.create(planet, ResourceNode.NodeKind.MASS_DEPOSIT, P(off.x * LAYOUT, off.y * LAYOUT, ex_pos), 1.5 if off == Vector2.ZERO else 1.0)
 		units_root.add_child(n)
 		manager.register_resource_node(n)
-	var vent := ResourceNode.create(planet, ResourceNode.NodeKind.ENERGY_VENT, P(-12, -14), 1.5)
+	var vent := ResourceNode.create(planet, ResourceNode.NodeKind.ENERGY_VENT, P(-12 * LAYOUT, -14 * LAYOUT), 1.5)
 	units_root.add_child(vent)
 	manager.register_resource_node(vent)
 
 	var extractor := create_building(B.MASS_EXTRACTOR, ex_pos)
 	var stores: Array[BuildingBase] = []
 	for off in [Vector2(8.5, 0), Vector2(-8.5, 0), Vector2(0, 8.5), Vector2(0, -8.5)]:
-		stores.append(create_building(B.MASS_STORAGE, P(off.x, off.y, ex_pos)))
-	var smelter := create_building(B.PROCESSOR, P(-35, 0))
-	var mid_store := create_building(B.MASS_STORAGE, P(-24, 0))
-	var factory := create_building(B.FACTORY, P(-12, 0)) as FactoryBuilding
+		stores.append(create_building(B.MASS_STORAGE, P(off.x * LAYOUT, off.y * LAYOUT, ex_pos)))
+	var smelter := create_building(B.PROCESSOR, P(-35 * LAYOUT, 0))
+	var mid_store := create_building(B.MASS_STORAGE, P(-24 * LAYOUT, 0))
+	var factory := create_building(B.FACTORY, P(-12 * LAYOUT, 0)) as FactoryBuilding
 	factory.auto_build = true
 	for p in [Vector2(-35, 12), Vector2(-35, -12), Vector2(-12, 14), Vector2(-12, -14)]:
-		create_building(B.POWER_GENERATOR, P(p.x, p.y))
+		create_building(B.POWER_GENERATOR, P(p.x * LAYOUT, p.y * LAYOUT))
 	for s in stores:
 		create_link(s, smelter, ResourceTypes.Kind.RAW_ORE)
 	create_link(smelter, mid_store, -1)
@@ -197,21 +201,22 @@ func populate_world() -> void:
 	showcase["factory"] = factory
 	showcase["smelter"] = smelter
 
-	# --- fortified defensive line (east of base) ---
-	for z in [-36, -24, -12, 0, 12, 24, 36]:
-		create_building(B.WALL, P(46, z))
-	for z in [-16, 0, 16]:
-		create_building(B.POINT_DEFENSE, P(38, z))
-	create_building(B.SHIELD_GENERATOR, P(30, 0))
-	for z in [-10, 10]:
-		create_building(B.POWER_GENERATOR, P(30, z))
+	# --- fortified defensive line (east of base), packed tight ---
+	for z in [-24, -18, -12, -6, 0, 6, 12, 18, 24]:
+		create_building(B.WALL, P(24, z * 0.5))
+	for z in [-8, 0, 8]:
+		create_building(B.POINT_DEFENSE, P(19.5, z))
+	create_building(B.SHIELD_GENERATOR, P(15.5, 0))
+	for z in [-5, 5]:
+		create_building(B.POWER_GENERATOR, P(15.5, z))
 
 	# --- scale showcase ---
-	var inf := spawn_infantry(P(-10, 40), 0)
-	var tank := spawn_tank(P(6, 40), 0)
-	spawn_tank(P(14, 46), 0)
-	spawn_tank(P(22, 40), 0)
-	var titan := spawn_titan(P(20, 105))
+	var titan := spawn_titan(P(10, 58))
+	# scale showcase at the Titan's feet: battalion + tank squad in front of the colossus
+	var inf := spawn_infantry(P(4, 24), 0)
+	var tank := spawn_tank(P(12, 22), 0)
+	spawn_tank(P(17, 25), 0)
+	spawn_tank(P(22, 21), 0)
 	showcase["infantry"] = inf
 	showcase["tank"] = tank
 	showcase["titan"] = titan
@@ -304,13 +309,13 @@ func spawn_titan(pos: Vector3) -> MountainExperimental:
 
 func spawn_skirmish_targets() -> void:
 	for i in 6:
-		var t := spawn_tank(P(95 + (i % 3) * 8, -24 + i * 9), 1)
-		t.move_target = planet.snap_to_surface(P(40, -12 + i * 5))
+		var t := spawn_tank(P(50 + (i % 3) * 4, -12 + i * 4.5), 1)
+		t.move_target = planet.snap_to_surface(P(21, -6 + i * 2.5))
 		t.move_speed = 9.0
 
 
 func _on_unit_built(_unit_id: String, factory: FactoryBuilding) -> void:
-	var t := spawn_tank(planet.point_from_offset(factory.position, 14.0, -18.0 + randf() * 8.0), 0)
+	var t := spawn_tank(planet.point_from_offset(factory.position, 7.0, -9.0 + randf() * 4.0), 0)
 	t.display_name = "Factory Tank"
 
 
@@ -401,20 +406,24 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func focus_preset(n: int) -> void:
 	var dir := base_dir
-	var zoom := 160.0
+	var zoom := 150.0
 	var height := 0.0
+	var pitch := 0.7
+	var yaw := 0.6
 	match n:
-		1: dir = showcase["infantry"].position.normalized(); zoom = 14.0
-		2: dir = showcase["tank"].position.normalized(); zoom = 26.0
-		3: dir = P(-30, 0).normalized(); zoom = 130.0
+		1: dir = showcase["infantry"].position.normalized(); zoom = 8.0; pitch = 0.45
+		2: dir = showcase["tank"].position.normalized(); zoom = 15.0; pitch = 0.5
+		3: dir = P(-2, 4).normalized(); zoom = 90.0; pitch = 0.8
 		4:
+			# dramatic low-angle three-quarter hero shot of the Forge Titan
 			dir = showcase["titan"].position.normalized()
-			zoom = 205.0
-			height = 55.0
-			camera.pitch = 0.3
+			zoom = 105.0
+			height = 26.0
+			pitch = 0.13
+			yaw = 2.55
 		5: dir = base_dir; zoom = OrbitalCamera.MAX_ZOOM
-	if n != 4:
-		camera.pitch = 0.7
+	camera.pitch = pitch
+	camera.yaw = yaw
 	camera.focus_on(dir, zoom, height)
 
 

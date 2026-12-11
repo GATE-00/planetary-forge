@@ -2,8 +2,9 @@ class_name Planet
 extends Node3D
 ## Spherical world centred on the origin. All surface math is exact (great circles).
 
-@export var radius: float = 160.0
-@export var mesh_resolution: int = 48
+## 42 km^2 sphere: r = sqrt(A / 4pi) = 1828.18 m
+@export var radius: float = 1828.18
+@export var mesh_resolution: int = 160
 @export var planet_seed: int = 1337
 const SURFACE_SHADER := preload("res://shaders/planet_surface.gdshader")
 const ATMOSPHERE_SHADER := preload("res://shaders/atmosphere.gdshader")
@@ -14,6 +15,11 @@ var atmosphere: MeshInstance3D
 
 func _ready() -> void:
 	build_mesh()
+
+
+## Surface area of the sphere in km^2 (42.0 for the default 1828.18 m radius).
+func surface_area_km2() -> float:
+	return 4.0 * PI * radius * radius / 1_000_000.0
 
 
 func surface_normal(pos: Vector3) -> Vector3:
@@ -124,8 +130,8 @@ func build_mesh() -> void:
 ## Fresnel-glow atmosphere halo: slightly larger transparent sphere.
 func _build_atmosphere() -> void:
 	var sm := SphereMesh.new()
-	sm.radius = radius * 1.07
-	sm.height = radius * 2.14
+	sm.radius = radius * 1.03
+	sm.height = radius * 2.06
 	sm.radial_segments = 96
 	sm.rings = 48
 	atmosphere = MeshInstance3D.new()

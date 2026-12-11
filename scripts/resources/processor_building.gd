@@ -18,8 +18,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.PROCESSOR
 	display_name = "Smelter"
-	footprint_radius = 7.0
-	scale_meters = 14.0
+	footprint_radius = 3.5
+	scale_meters = 7.0
 	max_hp = 900.0
 	armor = 12.0
 	accepts = [ResourceTypes.Kind.RAW_ORE]

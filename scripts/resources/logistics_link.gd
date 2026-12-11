@@ -6,7 +6,7 @@ extends Node3D
 
 const PACKET_SIZE := 2.0
 const SPAWN_INTERVAL := 0.4
-const LIFT := 1.2
+const LIFT := 0.6
 const MAX_PACKETS := 64
 
 var from_b: BuildingBase
@@ -102,7 +102,7 @@ func _ready() -> void:
 	_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_mm.use_colors = true
 	var box := BoxMesh.new()
-	box.size = Vector3(1.3, 1.0, 1.3)
+	box.size = Vector3(0.65, 0.5, 0.65)
 	_mm.mesh = box
 	_mm.instance_count = MAX_PACKETS
 	_mm.visible_instance_count = 0
@@ -125,7 +125,7 @@ func _process(_dt: float) -> void:
 	for i in n:
 		var t := progress[i]
 		var p := arc_point(t)
-		_mm.set_instance_transform(i, Transform3D(planet.get_surface_basis(p), p + p.normalized() * 0.5))
+		_mm.set_instance_transform(i, Transform3D(planet.get_surface_basis(p), p + p.normalized() * 0.25))
 		_mm.set_instance_color(i, ResourceTypes.kind_color(kinds[i]))
 
 
@@ -140,7 +140,7 @@ func _build_belt() -> void:
 		var p := arc_point(t)
 		var p2 := arc_point(minf(1.0, t + 0.01)) if t < 0.99 else arc_point(t - 0.01)
 		var tng := (p2 - p).normalized() * (1.0 if t < 0.99 else -1.0)
-		var side := tng.cross(p.normalized()).normalized() * 0.5
+		var side := tng.cross(p.normalized()).normalized() * 0.25
 		var l := p - side
 		var r := p + side
 		if s > 0:

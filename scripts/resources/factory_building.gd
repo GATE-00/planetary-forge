@@ -24,8 +24,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.FACTORY
 	display_name = "Factory"
-	footprint_radius = 9.0
-	scale_meters = 18.0
+	footprint_radius = 4.5
+	scale_meters = 11.0
 	max_hp = 1400.0
 	armor = 15.0
 	accepts = [ResourceTypes.Kind.REFINED_MASS, ResourceTypes.Kind.COMPONENTS]

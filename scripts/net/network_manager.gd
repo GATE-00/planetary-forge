@@ -18,7 +18,7 @@ signal connection_failed
 
 var server_name := "Planetary Forge Server"
 var map_name := "Prototype Planet"
-var planet_radius := 160.0
+var planet_radius := 1828.18
 var port := DEFAULT_PORT
 var max_players := 8
 var is_host := false

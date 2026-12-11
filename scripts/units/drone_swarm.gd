@@ -5,7 +5,7 @@ extends Node3D
 
 var planet: Planet
 var scheduler: SimScheduler
-var altitude := 28.0
+var altitude := 24.0
 var count := 0
 var positions := PackedVector3Array()
 var targets := PackedVector3Array()
@@ -23,8 +23,8 @@ func setup(p: Planet, sched: SimScheduler, n: int, around: Vector3) -> void:
 	targets.resize(n)
 	speeds.resize(n)
 	for i in n:
-		positions[i] = _random_near(around, 160.0)
-		targets[i] = _random_near(around, 160.0)
+		positions[i] = _random_near(around, 260.0)
+		targets[i] = _random_near(around, 260.0)
 		speeds[i] = _rng.randf_range(10.0, 30.0)
 	_build_mesh()
 
@@ -52,7 +52,7 @@ func step(dt: float) -> void:
 	positions = scheduler.steer_batch(positions, targets, speeds, dt, planet.radius + altitude)
 	for i in count:
 		if (positions[i] - targets[i]).length_squared() < 4.0:
-			targets[i] = _random_near(positions[i], 160.0)
+			targets[i] = _random_near(positions[i], 260.0)
 	_commit()
 
 

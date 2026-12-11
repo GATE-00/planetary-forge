@@ -29,6 +29,7 @@ func _process(_delta: float) -> bool:
 		return true
 	_ran = true
 	test_spherical_math()
+	test_scale_proportions()
 	test_scale_hierarchy()
 	test_adjacency()
 	test_resource_chain()
@@ -58,25 +59,48 @@ func place(planet: Planet, b: BuildingBase, east: float, north: float, origin :=
 
 
 # ---------------------------------------------------------------------------------
+func test_scale_proportions() -> void:
+	print("[planet-scale proportions]")
+	var p := make_planet()
+	check(near(p.radius, 1828.18) and p.mesh_resolution >= 96, "1828.18 m planet with smooth mesh (resolution %d)" % p.mesh_resolution)
+	check(absf(p.surface_area_km2() - 42.0) < 0.01, "surface_area_km2() ~= 42.0 km^2 (%.3f)" % p.surface_area_km2())
+	check(near(p.atmosphere.mesh.radius, 1828.18 * 1.03, 0.5), "atmosphere halo at radius * 1.03")
+	var titan := MountainExperimental.new()
+	check(titan.scale_meters / p.radius < 0.07, "Forge Titan is ~6%% of planet radius (%.1f%%)" % (100.0 * titan.scale_meters / p.radius))
+	check(titan.scale_meters / InfantryBattalion.SOLDIER_HEIGHT >= 45.0, "Titan >= 45x soldier height")
+	check(titan.scale_meters / TankUnit.LENGTH >= 12.0, "Titan >= 12x tank length")
+	for b in [MassExtractor.new(), MassStorage.new(), PowerGenerator.new(), ProcessorBuilding.new(), FactoryBuilding.new(),
+			PointDefenseTurret.new(), ShieldGenerator.new(), FortifiedWall.new()]:
+		check(b.scale_meters >= 5.0 and b.scale_meters <= 11.0 and b.footprint_radius <= 4.5,
+				"%s: scale %.1f m, footprint r %.1f m" % [b.display_name, b.scale_meters, b.footprint_radius])
+		b.free()
+	check(near(AdjacencySystem.MARGIN, 1.5), "tighter adjacency margin 1.5 m")
+	var bn := InfantryBattalion.new()
+	check(near(bn.formation_extent(), 4.8), "battalion footprint ~4-5 m")
+	bn.free()
+	titan.free()
+	p.queue_free()
+
+
 func test_spherical_math() -> void:
 	print("[spherical math]")
 	var p := make_planet()
-	check(near(p.radius, 160.0), "planet radius is 160 m")
+	check(near(p.radius, 1828.18), "planet radius is 1828.18 m")
 	var snapped := p.snap_to_surface(Vector3(10, 400, -30))
-	check(near(snapped.length(), 160.0), "snap_to_surface lands on radius")
+	check(near(snapped.length(), 1828.18), "snap_to_surface lands on radius")
 	check(near(p.surface_normal(snapped).dot(snapped.normalized()), 1.0), "surface normal is radial")
 	var b := p.get_surface_basis(snapped)
 	check(near(b.y.dot(p.surface_normal(snapped)), 1.0) and near(b.x.dot(b.y), 0.0) and near(b.z.dot(b.y), 0.0), "surface basis orthogonal, +Y up")
-	var a := Vector3(0, 0, 160)
-	var c := Vector3(160, 0, 0)
-	check(near(p.great_circle_distance(a, c), 160.0 * PI / 2.0, 0.01), "quarter-circle distance = R*pi/2")
-	check(near(p.great_circle_distance(a, -a), 160.0 * PI, 0.01), "antipodal distance = R*pi")
+	var a := Vector3(0, 0, 1828.18)
+	var c := Vector3(1828.18, 0, 0)
+	check(near(p.great_circle_distance(a, c), 1828.18 * PI / 2.0, 0.05), "quarter-circle distance = R*pi/2")
+	check(near(p.great_circle_distance(a, -a), 1828.18 * PI, 0.05), "antipodal distance = R*pi")
 	check(near(p.great_circle_distance(a, a), 0.0), "zero distance to self")
 	var q := p.point_from_offset(a, 30.0, 40.0)
 	check(near(p.great_circle_distance(a, q), 50.0, 0.01), "point_from_offset travels exact distance")
-	var hit: Variant = p.ray_hit(Vector3(0, 0, 500), Vector3(0, 0, -1))
-	check(hit != null and near((hit as Vector3).z, 160.0), "ray_hit hits near pole")
-	check(p.ray_hit(Vector3(0, 400, 500), Vector3(0, 0, -1)) == null, "ray_hit misses")
+	var hit: Variant = p.ray_hit(Vector3(0, 0, 2500), Vector3(0, 0, -1))
+	check(hit != null and near((hit as Vector3).z, 1828.18), "ray_hit hits near pole")
+	check(p.ray_hit(Vector3(0, 2400, 2500), Vector3(0, 0, -1)) == null, "ray_hit misses")
 	p.queue_free()
 
 
@@ -87,24 +111,24 @@ func test_scale_hierarchy() -> void:
 	var fac := FactoryBuilding.new()
 	var ext := MassExtractor.new()
 	var titan := MountainExperimental.new()
-	check(near(InfantryBattalion.SOLDIER_HEIGHT, 1.8), "soldier is 1.8 m")
+	check(near(InfantryBattalion.SOLDIER_HEIGHT, 1.2), "soldier is 1.2 m")
 	check(inf.soldier_offsets.size() == 24, "battalion has 24 soldiers")
-	check(near(tank.scale_meters, 7.0), "tank is 7 m")
-	check(near(titan.scale_meters, 125.0), "titan is 125 m")
-	check(inf.scale_meters < tank.scale_meters and tank.scale_meters < fac.scale_meters and fac.scale_meters < titan.scale_meters, "1.8 < 7 < building < 125")
+	check(near(tank.scale_meters, 4.5), "tank is 4.5 m")
+	check(near(titan.scale_meters, 60.0), "titan is 60 m")
+	check(inf.scale_meters < tank.scale_meters and tank.scale_meters < fac.scale_meters and fac.scale_meters < titan.scale_meters, "1.2 < 4.5 < building < 60")
 	check(ext.scale_meters > tank.scale_meters, "building larger than tank")
 	check(inf.tier == UnitBase.ScaleTier.INFANTRY_BATTALION and tank.tier == UnitBase.ScaleTier.VEHICLE
 			and fac.tier == UnitBase.ScaleTier.STRUCTURE and titan.tier == UnitBase.ScaleTier.EXPERIMENTAL, "scale tiers assigned")
 	var planet := make_planet()
 	tank.place_on_planet(planet, Vector3(0, 100, 100))
 	root.add_child(tank)
-	check(near(tank.position.length(), 160.0), "unit snapped to surface")
+	check(near(tank.position.length(), 1828.18), "unit snapped to surface")
 	check(near(tank.transform.basis.y.dot(tank.position.normalized()), 1.0), "unit oriented radial-up")
 	tank.move_target = planet.snap_to_surface(Vector3(100, 0, 100))
 	var d0 := planet.great_circle_distance(tank.position, tank.move_target)
 	for i in 10:
 		tank.step_move(0.1)
-	check(planet.great_circle_distance(tank.position, tank.position) == 0.0 and near(tank.position.length(), 160.0) , "moving unit stays on sphere")
+	check(planet.great_circle_distance(tank.position, tank.position) == 0.0 and near(tank.position.length(), 1828.18) , "moving unit stays on sphere")
 	check(tank.move_target == null or planet.great_circle_distance(tank.position, tank.move_target) < d0, "unit moved toward target")
 	# damage: shield first then armor
 	titan.reset_stats()
@@ -126,7 +150,7 @@ func test_adjacency() -> void:
 	root.add_child(adj)
 	var ext := place(planet, MassExtractor.new(), 0, 0) as MassExtractor
 	adj.register(ext)
-	var offs := [Vector2(8.5, 0), Vector2(-8.5, 0), Vector2(0, 8.5), Vector2(0, -8.5), Vector2(6, 6)]
+	var offs := [Vector2(4.25, 0), Vector2(-4.25, 0), Vector2(0, 4.25), Vector2(0, -4.25), Vector2(3, 3)]
 	var stores: Array = []
 	var expected := [0.125, 0.25, 0.375, 0.5, 0.5]
 	for i in 5:
@@ -140,38 +164,38 @@ func test_adjacency() -> void:
 	check(near(ext.get_bonus("extraction"), 0.375), "removal recalculates bonus (3 left)")
 	check(ext.adjacency_details.size() == 3, "inspector details itemised")
 	# power + factory
-	var fac := place(planet, FactoryBuilding.new(), 60, 0) as FactoryBuilding
+	var fac := place(planet, FactoryBuilding.new(), 30, 0) as FactoryBuilding
 	adj.register(fac)
 	var gens: Array = []
 	for i in 5:
-		var g := place(planet, PowerGenerator.new(), 60 + (i - 2) * 6.0, 14 if i % 2 == 0 else -14)
+		var g := place(planet, PowerGenerator.new(), 30 + (i - 1) * 3.0, 7 if i % 2 == 0 else -7)
 		# keep within range of the factory
-		g.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), 60 + (i - 2) * 4.0, 13 if i % 2 == 0 else -13))
+		g.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), 30 + (i - 1) * 2.0, 6.5 if i % 2 == 0 else -6.5))
 		gens.append(g)
 		adj.register(g)
 	check(near(fac.get_bonus("production_speed"), 0.6), "5 generators cap factory speed at +60%")
 	check(near(fac.get_bonus("energy_cost_reduction"), 0.4), "energy cost reduction capped at -40%")
 	adj.unregister(gens[0])
 	check(near(fac.get_bonus("production_speed"), 0.6) or fac.get_bonus("production_speed") < 0.6, "removal keeps cap logic valid")
-	var fstore := place(planet, MassStorage.new(), 60, -14 - 2)
-	fstore.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), 74, 0))
+	var fstore := place(planet, MassStorage.new(), 30, -7 - 1)
+	fstore.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), 37, 0))
 	adj.register(fstore)
 	check(near(fac.get_bonus("mass_cost_reduction"), 0.1), "storage -> factory -10% mass cost")
 	# defense
-	var turret := place(planet, PointDefenseTurret.new(), -60, 0) as PointDefenseTurret
+	var turret := place(planet, PointDefenseTurret.new(), -30, 0) as PointDefenseTurret
 	adj.register(turret)
-	var gen := place(planet, PowerGenerator.new(), -60, 9)
+	var gen := place(planet, PowerGenerator.new(), -30, 4.5)
 	adj.register(gen)
 	check(near(turret.get_bonus("fire_rate"), 0.15), "power -> turret +15% fire rate")
-	var wall := place(planet, FortifiedWall.new(), -60, -9)
+	var wall := place(planet, FortifiedWall.new(), -30, -4.5)
 	adj.register(wall)
 	check(near(turret.get_bonus("fortification"), 0.15), "wall -> turret +15% fortification")
 	check(near(turret.max_hp, 700.0 * 1.15), "fortification raises max HP")
 	check(near(turret.armor, 25.0 * 1.15), "fortification raises armor")
-	var shield := place(planet, ShieldGenerator.new(), -60, 20)
+	var shield := place(planet, ShieldGenerator.new(), -30, 10)
 	adj.register(shield)
-	var sgen := place(planet, PowerGenerator.new(), -60, 30)
-	sgen.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), -52, 22))
+	var sgen := place(planet, PowerGenerator.new(), -30, 15)
+	sgen.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), -26, 11))
 	adj.register(sgen)
 	check(near(shield.get_bonus("shield_recharge"), 0.4), "2 adjacent generators -> shield +40% recharge (+20% each)")
 	adj.unregister(wall)
@@ -196,11 +220,11 @@ func test_resource_chain() -> void:
 	mgr.register_resource_node(dep)
 	var ext := place(planet, MassExtractor.new(), 0, 0) as MassExtractor
 	check(ext.bind_nearest_deposit(mgr.resource_nodes), "extractor binds to deposit")
-	var store := place(planet, MassStorage.new(), 8.5, 0) as MassStorage
-	var smelter := place(planet, ProcessorBuilding.new(), 40, 0) as ProcessorBuilding
-	var store2 := place(planet, MassStorage.new(), 60, 0) as MassStorage
-	var fac := place(planet, FactoryBuilding.new(), 80, 0) as FactoryBuilding
-	var gen := place(planet, PowerGenerator.new(), 80, 15) as PowerGenerator
+	var store := place(planet, MassStorage.new(), 4.25, 0) as MassStorage
+	var smelter := place(planet, ProcessorBuilding.new(), 20, 0) as ProcessorBuilding
+	var store2 := place(planet, MassStorage.new(), 30, 0) as MassStorage
+	var fac := place(planet, FactoryBuilding.new(), 40, 0) as FactoryBuilding
+	var gen := place(planet, PowerGenerator.new(), 40, 7.5) as PowerGenerator
 	var adj := AdjacencySystem.new(planet)
 	root.add_child(adj)
 	for b in [ext, store, smelter, store2, fac, gen]:
@@ -380,11 +404,12 @@ func test_camera() -> void:
 	var planet := make_planet()
 	var cam := OrbitalCamera.new()
 	root.add_child(cam)
-	cam.setup(planet, Vector3(0, 0, 1), 5.0)
-	check(near(cam.zoom, 5.0) and near(OrbitalCamera.MIN_ZOOM, 5.0), "close zoom 5 m")
+	cam.setup(planet, Vector3(0, 0, 1), 6.0)
+	check(near(cam.zoom, 6.0) and near(OrbitalCamera.MIN_ZOOM, 6.0), "close zoom 6 m")
 	cam.setup(planet, Vector3(0, 0, 1), 9999.0)
-	check(near(cam.zoom, 450.0), "zoom clamped to 450 m orbital view")
-	check(cam.global_position.length() > planet.radius + 400.0, "orbital camera sits outside planet")
+	check(near(cam.zoom, 4800.0), "zoom clamped to 4800 m orbital view")
+	check(cam.global_position.length() > planet.radius + 4000.0, "orbital camera sits outside planet")
+	check(cam.far >= 25000.0, "far plane >= 25000 so nothing clips at orbital zoom")
 	cam.setup(planet, Vector3(0, 0, 1), 20.0)
 	check(cam.global_position.length() > planet.radius, "close camera above surface")
 	var d0 := cam._target_dir
@@ -404,7 +429,7 @@ func test_main_scene() -> void:
 	check(m.manager.buildings.size() >= 25, "base populated (%d buildings)" % m.manager.buildings.size())
 	var ext: MassExtractor = m.showcase["extractor"]
 	check(near(ext.get_bonus("extraction"), 0.5), "showcase extractor has +50% from 4 storages")
-	check(m.showcase["titan"].scale_meters == 125.0 and m.showcase["infantry"].scale_meters == 1.8, "scale showcase present")
+	check(m.showcase["titan"].scale_meters == 60.0 and m.showcase["infantry"].scale_meters == 1.2, "scale showcase present")
 	for i in 60:
 		m.manager.step(0.1)
 		m._process(0.1)
@@ -432,7 +457,8 @@ func test_strategic_crt() -> void:
 	var cam: OrbitalCamera = m.camera
 	var events := []
 	cam.strategic_mode_changed.connect(func(on): events.append(on))
-	check(near(cam.strategic_zoom_threshold, 220.0), "strategic_zoom_threshold defaults to 220 m")
+	check(near(cam.strategic_zoom_threshold, 450.0), "strategic_zoom_threshold defaults to 450 m")
+	check(near(m.planet.radius, 1828.18), "main planet radius is 1828.18 m")
 	check(not cam.strategic_mode and not m.strategic_mode, "starts in full 3D mode")
 	var titan: UnitBase = m.showcase["titan"]
 	var factory: BuildingBase = m.showcase["factory"]
@@ -440,7 +466,7 @@ func test_strategic_crt() -> void:
 	var link: LogisticsLink = m.manager.links[0]
 	check(titan.visible and factory.visible and tank.visible and link.visible, "3D visuals visible below threshold")
 	# zoom out across the threshold
-	cam.setup(m.planet, m.base_dir, 300.0)
+	cam.setup(m.planet, m.base_dir, 600.0)
 	check(cam.strategic_mode and m.strategic_mode, "crossing threshold activates Strategic CRT mode")
 	check(events == [true], "strategic_mode_changed(true) emitted once")
 	check(not titan.visible and not factory.visible and not tank.visible, "units/buildings 3D hidden")
@@ -460,14 +486,14 @@ func test_strategic_crt() -> void:
 	var t2: UnitBase = m.spawn_tank(m.P(30, 30), 0)
 	check(not t2.visible, "units spawned in strategic mode start hidden")
 	# overlay projection (far-side culling)
-	check(StrategicOverlay.facing_camera(Vector3(0, 0, 600), Vector3(0, 0, 160)), "near-side point faces camera")
-	check(not StrategicOverlay.facing_camera(Vector3(0, 0, 600), Vector3(0, 0, -160)), "far-side point culled")
+	check(StrategicOverlay.facing_camera(Vector3(0, 0, 6000), Vector3(0, 0, 1828.18)), "near-side point faces camera")
+	check(not StrategicOverlay.facing_camera(Vector3(0, 0, 6000), Vector3(0, 0, -1828.18)), "far-side point culled")
 	m.overlay.queue_redraw()
 	# staying inside hysteresis band does not flip back
-	cam.setup(m.planet, m.base_dir, 215.0)
+	cam.setup(m.planet, m.base_dir, 435.0)
 	check(cam.strategic_mode, "hysteresis keeps CRT mode just under threshold")
 	# zoom back in
-	cam.setup(m.planet, m.base_dir, 100.0)
+	cam.setup(m.planet, m.base_dir, 150.0)
 	check(not cam.strategic_mode and not m.strategic_mode, "zooming in deactivates Strategic CRT mode")
 	check(events == [true, false], "strategic_mode_changed(false) emitted")
 	m.hud._refresh()

@@ -22,6 +22,9 @@ static func create(p: Planet, kind: NodeKind, pos: Vector3, rich := 1.0) -> Reso
 
 func _ready() -> void:
 	var mi_color := Color(0.2, 0.75, 0.8) if node_kind == NodeKind.MASS_DEPOSIT else Color(1.0, 0.45, 0.1)
+	var root_scale := Node3D.new()
+	root_scale.scale = Vector3.ONE * 0.5
+	add_child(root_scale)
 	for i in 5:
 		var m := CylinderMesh.new()
 		m.top_radius = 0.0
@@ -35,7 +38,7 @@ func _ready() -> void:
 		mi.material_override = mat
 		var a := i * TAU / 5.0
 		mi.position = Vector3(cos(a) * 2.0, m.height * 0.5, sin(a) * 2.0)
-		add_child(mi)
+		root_scale.add_child(mi)
 
 
 func kind_label() -> String:

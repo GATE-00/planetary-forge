@@ -2,7 +2,7 @@ shader_type spatial;
 // Procedural continental planet: weathered rock, olive plains and industrial plating
 // with faint cyan seams. Pure math (no textures) so it stays lightweight.
 
-uniform float radius = 160.0;
+uniform float radius = 1828.18;
 uniform vec4 rock_color : source_color = vec4(0.23, 0.22, 0.21, 1.0);
 uniform vec4 plains_color : source_color = vec4(0.22, 0.28, 0.17, 1.0);
 uniform vec4 plate_color : source_color = vec4(0.30, 0.34, 0.38, 1.0);
@@ -44,14 +44,14 @@ void vertex() {
 
 void fragment() {
 	vec3 d = normalize(opos);
-	float h = fbm(d * 3.2);                       // continental elevation
-	float detail = fbm(d * 40.0);                 // weathering
+	float h = fbm(d * 3.6);                       // continental elevation
+	float detail = fbm(d * 400.0);                 // weathering
 	vec3 col = mix(plains_color.rgb, rock_color.rgb, smoothstep(0.42, 0.62, h));
 	col = mix(col, snow_color.rgb, smoothstep(0.66, 0.8, h) * 0.8);
 	col *= 0.75 + 0.5 * detail;
 
 	// Industrial plating: panel grid on the dominant projection axis.
-	vec3 q = opos / 6.0;
+	vec3 q = opos / 4.0;   // ~4 m industrial plating panels
 	vec3 an = abs(d);
 	vec2 g = an.x > an.y && an.x > an.z ? q.yz : (an.y > an.z ? q.xz : q.xy);
 	vec2 cell = fract(g);

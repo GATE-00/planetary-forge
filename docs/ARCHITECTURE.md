@@ -13,7 +13,7 @@ Renderer: **GL Compatibility** (works everywhere, including software GL for CI s
 
 ## 2. Spherical planet math (`scripts/planet/planet.gd`)
 
-The planet is a sphere centred on the world origin (prototype radius **160 m**). Everything on the surface is
+The planet is a sphere centred on the world origin with radius **1828.18 m** — a **42 km²** surface (`surface_area_km2()` = `4π r² / 1e6`). The cube-sphere mesh uses 160 segments per face for a smooth horizon; the atmosphere halo sits at `radius * 1.03`. Everything on the surface is
 described by a position vector of length `radius`.
 
 * `snap_to_surface(pos)` → `normalize(pos) * radius`
@@ -32,16 +32,16 @@ that stays on the sphere by construction.
 
 | Tier | Class | `scale_meters` |
 |---|---|---|
-| `INFANTRY_BATTALION` | `InfantryBattalion` — 24 soldiers in one `MultiMesh`, one selectable unit | **1.8** |
-| `VEHICLE` | `TankUnit` — hull, turret, barrel | **7.0** |
-| `STRUCTURE` | `BuildingBase` and all structures | 7 – 18 |
-| `EXPERIMENTAL` | `MountainExperimental` ("Forge Titan", procedural multi-part colossus) | **125.0** |
+| `INFANTRY_BATTALION` | `InfantryBattalion` — 24 armored troopers in one `MultiMesh`, one selectable unit, ~4.8 m formation | **1.2** |
+| `VEHICLE` | `TankUnit` — sloped glacis hull, skirts, turret, muzzle brake | **4.5** |
+| `STRUCTURE` | `BuildingBase` and all structures (footprint radius 1.5 – 4.5 m) | 5 – 11 |
+| `EXPERIMENTAL` | `MountainExperimental` ("Forge Titan", sculpted winged mech) | **60.0** |
 
-`1.8 < 7 < buildings < 125` is enforced by tests.
+`1.2 < 4.5 < buildings < 60` is enforced by tests. Meshes are authored on a `visual_root` child scaled by `visual_scale`, so world sizes match `scale_meters`. Buildings/units were shrunk to ~50 % of the first prototype while the planet grew ~11x, so the world reads as truly planetary.
 
 ## 4. Adjacency graph (`scripts/buildings/adjacency_system.gd`)
 
-Two buildings are adjacent when `great_circle_distance(a, b) <= footprint_a + footprint_b + 3 m`.
+Two buildings are adjacent when `great_circle_distance(a, b) <= footprint_a + footprint_b + 1.5 m`.
 On every placement/removal the whole graph is recomputed (cheap at RTS building counts) from a rule table:
 
 | Source → Target | Bonus | Per source | Cap |
@@ -110,7 +110,7 @@ packet on every link** → deliver.
 
 ## 9. Strategic CRT zoom mode (performance + readability)
 
-`OrbitalCamera.strategic_zoom_threshold` (default **220 m**) with a 4 % hysteresis emits
+`OrbitalCamera` zooms from 6 m to 4800 m (far plane 25 000). `strategic_zoom_threshold` (default **450 m**) with restore below **420 m** emits
 `strategic_mode_changed(enabled)`. `main.gd` reacts:
 
 * **Culling**: every unit/structure root, logistics link (and its packets), adjacency conduit, resource node,

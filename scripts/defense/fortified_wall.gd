@@ -7,8 +7,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.WALL
 	display_name = "Fortified Wall"
-	footprint_radius = 7.0
-	scale_meters = 8.0
+	footprint_radius = 3.5
+	scale_meters = 5.0
 	max_hp = 5000.0
 	armor = 60.0
 	reset_stats()

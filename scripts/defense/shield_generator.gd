@@ -3,7 +3,7 @@ extends BuildingBase
 ## Projects a translucent dome that absorbs damage for everything inside it. Recharges from
 ## the energy grid; adjacent Power Generators boost recharge (+20% each, cap +60%).
 
-const DOME_RADIUS := 30.0
+const DOME_RADIUS := 16.0
 const MAX_SHIELD := 2000.0
 const BASE_RECHARGE := 80.0
 
@@ -16,8 +16,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.SHIELD_GENERATOR
 	display_name = "Shield Generator"
-	footprint_radius = 4.0
-	scale_meters = 10.0
+	footprint_radius = 2.0
+	scale_meters = 5.5
 	max_hp = 800.0
 	armor = 20.0
 	reset_stats()

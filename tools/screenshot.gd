@@ -1,11 +1,13 @@
 extends SceneTree
 ## Dev tool: render the main scene with a real GL context (e.g. under xvfb) and save PNGs.
 ##   xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/screenshot.gd -- /tmp/shots
-## Shots: orbit, base, infantry, titan.
+## Shots: base, forge_titan, strategic_crt (+ infantry, tank).
 
 var _frame := 0
 var _main: Node
-var _shots := [["orbit", 5], ["base", 3], ["infantry", 1], ["tank", 2], ["titan", 4]]
+# [file name, camera preset]
+# [file name, camera preset, optional explicit zoom override]
+var _shots := [["base", 3, 0.0], ["forge_titan", 4, 0.0], ["strategic_crt", 5, 760.0], ["orbit", 5, 0.0], ["infantry", 1, 0.0], ["tank", 2, 0.0]]
 var _idx := 0
 var _out := "/tmp/shots"
 
@@ -22,6 +24,8 @@ func _initialize() -> void:
 
 func _snap_camera() -> void:
 	_main.focus_preset(_shots[_idx][1])
+	if float(_shots[_idx][2]) > 0.0:
+		_main.camera.focus_on(_main.camera._target_dir, float(_shots[_idx][2]))
 	_main.camera.zoom = _main.camera._target_zoom
 	_main.camera.focus_dir = _main.camera._target_dir
 	_main.camera.look_height = _main.camera._target_height

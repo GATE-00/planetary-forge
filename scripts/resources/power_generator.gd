@@ -10,8 +10,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.POWER_GENERATOR
 	display_name = "Power Generator"
-	footprint_radius = 5.0
-	scale_meters = 9.0
+	footprint_radius = 2.5
+	scale_meters = 5.0
 	max_hp = 500.0
 	armor = 8.0
 	reset_stats()

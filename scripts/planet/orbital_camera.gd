@@ -1,18 +1,18 @@
 class_name OrbitalCamera
 extends Camera3D
 ## Spherical orbit camera. RMB drag = orbit, WASD = pan over the surface,
-## mouse wheel = zoom (5 m infantry-level .. 450 m full-planet view), 1-5 = focus presets.
+## mouse wheel = zoom (6 m infantry-level .. 4800 m full-planet view), 1-5 = focus presets.
 
-const MIN_ZOOM := 5.0
-const MAX_ZOOM := 450.0
+const MIN_ZOOM := 6.0
+const MAX_ZOOM := 4800.0
 
 ## Emitted when the camera crosses `strategic_zoom_threshold` (Strategic CRT mode on/off).
 signal strategic_mode_changed(enabled: bool)
 
 ## Camera altitude (meters above the focus point) beyond which Strategic CRT mode engages.
-@export var strategic_zoom_threshold := 220.0
+@export var strategic_zoom_threshold := 450.0
 ## Hysteresis so the mode does not flicker right at the threshold.
-const STRATEGIC_HYSTERESIS := 0.96
+const STRATEGIC_HYSTERESIS := 420.0 / 450.0
 var strategic_mode := false
 var planet: Planet
 var focus_dir := Vector3(0, 0, 1)       ## unit vector from planet centre to focus point
@@ -32,7 +32,7 @@ func setup(p: Planet, start_dir: Vector3, start_zoom: float) -> void:
 	_target_dir = focus_dir
 	zoom = clampf(start_zoom, MIN_ZOOM, MAX_ZOOM)
 	_target_zoom = zoom
-	far = 4000.0
+	far = 25000.0
 	near = 0.5
 	fov = 60.0
 	_apply()
@@ -66,7 +66,7 @@ func pan(right: float, forward: float, dt: float) -> void:
 	var fwd := b * Vector3(-sin(yaw), 0, -cos(yaw))
 	var rgt := fwd.cross(b.y)
 	var disp := (fwd * forward + rgt * right)
-	var speed := clampf(_target_zoom * 0.9, 12.0, 250.0)
+	var speed := clampf(_target_zoom * 0.9, 8.0, 1200.0)
 	var dist := speed * dt
 	var axis := _target_dir.cross(disp.normalized())
 	if axis.length_squared() > 1e-10:
@@ -111,7 +111,7 @@ func _apply() -> void:
 		return
 	var surface_pt := focus_dir * (planet.radius + look_height)
 	# At far zoom blend the look-at point toward the planet centre so the whole globe frames.
-	var blend := smoothstep(120.0, 450.0, zoom)
+	var blend := smoothstep(1200.0, 4800.0, zoom)
 	var look_pt := surface_pt.lerp(Vector3.ZERO, blend * 0.9)
 	var b := planet.get_surface_basis(focus_dir)
 	var off := b * Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))

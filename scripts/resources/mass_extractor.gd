@@ -13,8 +13,8 @@ func _init() -> void:
 	super._init()
 	building_type = BuildingType.MASS_EXTRACTOR
 	display_name = "Mass Extractor"
-	footprint_radius = 5.0
-	scale_meters = 10.0
+	footprint_radius = 2.5
+	scale_meters = 5.0
 	max_hp = 600.0
 	armor = 10.0
 	output_cap = 60.0

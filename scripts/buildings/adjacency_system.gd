@@ -4,7 +4,7 @@ extends Node3D
 ## distance between their centres <= footprint_a + footprint_b + MARGIN. Bonuses are
 ## recalculated on every placement/removal and visualised with glowing beams.
 
-const MARGIN := 3.0
+const MARGIN := 1.5
 const CONDUIT_SHADER := preload("res://shaders/conduit.gdshader")
 ## Conduit colours: amber = extraction, cyan = power/production/defense, green = fortification/cost.
 const KEY_COLORS := {
@@ -44,8 +44,8 @@ func _ready() -> void:
 	conduit_mm.transform_format = MultiMesh.TRANSFORM_3D
 	conduit_mm.use_colors = true
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.22
-	cyl.bottom_radius = 0.22
+	cyl.top_radius = 0.12
+	cyl.bottom_radius = 0.12
 	cyl.height = 1.0
 	cyl.radial_segments = 6
 	cyl.rings = 1
@@ -139,11 +139,11 @@ func _redraw() -> void:
 		var lane := float(seen.size() % 3) * 0.6
 		var pa: Vector3 = info.a.position
 		var pb: Vector3 = info.b.position
-		var h := planet.radius + 2.2 + lane
+		var h := planet.radius + 1.2 + lane * 0.5
 		var prev := pa.normalized() * h
 		for s in range(1, 7):
 			var t := s / 6.0
-			var pt := pa.normalized().slerp(pb.normalized(), t) * (h + sin(t * PI) * 1.8)
+			var pt := pa.normalized().slerp(pb.normalized(), t) * (h + sin(t * PI) * 1.0)
 			segs.append([prev, pt, color])
 			prev = pt
 	conduit_mm.instance_count = segs.size()

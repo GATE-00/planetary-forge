@@ -26,7 +26,8 @@ var manager: Node = null
 
 func _init() -> void:
 	tier = ScaleTier.STRUCTURE
-	scale_meters = 12.0
+	scale_meters = 6.0
+	visual_scale = 0.5
 
 
 func reset_stats() -> void:

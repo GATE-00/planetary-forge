@@ -27,6 +27,27 @@ var heading := 0.0
 var planet: Planet
 ## Optional hook: Callable(unit, amount) -> remaining damage (set by ResourceManager for shield domes).
 var damage_filter: Callable = Callable()
+## Visual-only scale of the procedural mesh subtree (world-size tuning). Gameplay sizes live in scale_meters.
+var visual_scale := 1.0
+## Optional slot for authored art: assign a Blender `.glb` (PackedScene) to replace the procedural visuals.
+@export var custom_model_scene: PackedScene
+var _visual_root: Node3D
+
+
+## All procedural visuals are parented here so a unit's meshes can be resized without touching its transform.
+func visual_root() -> Node3D:
+	if _visual_root == null:
+		_visual_root = Node3D.new()
+		_visual_root.name = "Visual"
+		_visual_root.scale = Vector3.ONE * visual_scale
+		add_child(_visual_root)
+		if custom_model_scene != null:
+			_visual_root.add_child(custom_model_scene.instantiate())
+	return _visual_root
+
+
+func has_custom_model() -> bool:
+	return custom_model_scene != null
 
 
 func _enter_tree() -> void:
@@ -119,6 +140,41 @@ func info_lines() -> Array[String]:
 # ---- procedural visual helpers -------------------------------------------------
 
 const SHIELD_SHADER := preload("res://shaders/fresnel_shield.gdshader")
+const ARMOR_SHADER := preload("res://shaders/unit_armor.gdshader")
+const THRUSTER_SHADER := preload("res://shaders/thruster_plume.gdshader")
+
+
+## Procedural sci-fi armor PBR shader material (panel seams, rim sheen, optional glowing accents).
+static func make_armor_material(color: Color, roughness := 0.34, panel_scale := 1.6,
+		accent := Color(0, 0, 0), accent_energy := 0.0) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = ARMOR_SHADER
+	m.set_shader_parameter("armor_color", color)
+	m.set_shader_parameter("roughness_value", roughness)
+	m.set_shader_parameter("panel_scale", panel_scale)
+	m.set_shader_parameter("accent_color", accent)
+	m.set_shader_parameter("accent_energy", accent_energy)
+	return m
+
+
+static func make_thruster_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = THRUSTER_SHADER
+	return m
+
+
+## Add an arbitrary mesh with a material.
+func add_custom(mesh: Mesh, pos: Vector3, mat: Material, parent: Node3D = null) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	(parent if parent != null else visual_root()).add_child(mi)
+	return mi
+
+
+func armor_box(size: Vector3, pos: Vector3, mat: Material, parent: Node3D = null, bevel := 0.08) -> MeshInstance3D:
+	return add_custom(MeshBuilder.beveled_box(size, bevel), pos, mat, parent)
 
 
 ## Dark metallic PBR armor by default; `emissive > 0` gives a crisp glowing core instead.
@@ -146,7 +202,7 @@ func add_mesh(mesh: Mesh, pos: Vector3, color: Color, parent: Node3D = null,
 	mi.mesh = mesh
 	mi.material_override = make_material(color, emissive, alpha)
 	mi.position = pos
-	(parent if parent != null else self).add_child(mi)
+	(parent if parent != null else visual_root()).add_child(mi)
 	return mi
 
 
@@ -204,5 +260,5 @@ func add_shield_dome(radius: float, pos: Vector3, color: Color = Palette.CYAN) -
 	mi.material_override = make_shield_material(color)
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	visual_root().add_child(mi)
 	return mi
