@@ -55,7 +55,25 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
   no conveyor belts) ➜ Smelter (RAW_METAL_ORE ➜ REFINED_METAL) ➜ Component Fabricator (➜ ALLOY_COMPONENTS) ➜ role-specific factories.
 * **Calm bloom**: glow intensity 0.22, bloom 0.04, HDR threshold 1.35, softlight blend; all emissives scaled by `Palette.emissive_energy`
   (×0.45, capped at 2.2) — reactors and cannons glow without blowing out.
-* **Defense**: point-defense turrets, shield generator domes (damage absorption + recharge), fortified walls.
+* **Defense**: point-defense turrets (octagonal bunker, tracking twin-barrel housing with recoil), shield generator domes
+  (damage absorption + recharge + impact flash), fortified walls.
+* **RTS controls** — smooth zoom-scaled **WASD / arrow** planetary panning, **Q/E** yaw, screen-space click picking with a
+  generous radius, **drag-box selection** (combat units win over buildings), **Shift** add/toggle, **double-click** = all
+  visible units of that type. Orders: **right-click** Move (grid formation spread) / Attack target, **A** Attack-Move,
+  **P** Patrol, **X** Stop, **Shift** queues. Surface-conforming order lines + pulsing waypoints (green move, red attack,
+  cyan patrol) and selection rings. Orders go through the host-authoritative `NetworkManager` (`unit_order` command).
+* **Range rings** — independent **attack (F1)**, **sensor (F2)**, **shield (F3)** toggles + **ALL / selected (F4)** mode; every
+  unit and building carries `attack_range` / `sensor_range` / `shield_range` (roster units derive them from their role, tier and
+  faction via `Weapons.for_role`). Rings sample the terrain so they never clip into hills; 2D-projected in Strategic CRT mode.
+* **Projectile physics & combat FX** (`scripts/combat/`) — pooled projectiles under **radial planet gravity**: solved
+  ballistic cannon arcs, lofted artillery with splash + shockwave rings, boost-then-homing missiles with terrain clearance and
+  exhaust plumes, instant energy beams (golden Helios prism lasers), plasma bolts. Shield-aware hits: active shields (incl. the
+  Ironclad T5 stationary-only shield) drain shield HP and ripple; hull/terrain hits flash + ring; muzzle flash + barrel recoil.
+* **Heavy sci-fi structures** (`scripts/buildings/building_art.gd`) — barracks with twin hangar bays + comms mast, vehicle
+  factory with sliding bridge crane + glowing assembly pad + **tier chevrons (1→5)**, hex-pad airfield with rotating radar,
+  drydock shipyard with twin gantry cranes, fusion power generator with radiator fins + spinning containment rings, drilling
+  extractor with reciprocating piston, twin blast-furnace smelter, dual-bay fabricator with articulated arms, Helios Monolith
+  with floating golden rings + spire crystal.
 * **Host multiplayer + server browser**: ENet host-authoritative command model, LAN UDP discovery (port 42424),
   pluggable master-server HTTP directory, search/filter. *(Command replication prototype — full state sync is next.)*
 * **Multi-core**: `SimScheduler` runs steering and logistics batches on `WorkerThreadPool` across all cores
@@ -64,6 +82,12 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
   CRT-shaded tactical-symbol display — large GPU/CPU savings at planet scale.
 * **Sculpted procedural unit art**: `shaders/unit_armor.gdshader` sci-fi metallic armor PBR (panel seams, rim sheen), beveled/tapered `ArrayMesh` geometry (`scripts/core/mesh_builder.gd`), optional `custom_model_scene` slot on `UnitBase` for future Blender `.glb` models.
 * **Dark-metal art direction** & slate RTS HUD — see [docs/ART_DIRECTION.md](docs/ART_DIRECTION.md).
+
+![RTS combat: attack-move, range rings, shield dome, projectile fire](docs/screenshots/rts_combat.png)
+
+![Vehicle factory, power generators and turrets](docs/screenshots/buildings_closeup.png)
+
+![Smelter, fabricator and power cluster](docs/screenshots/industry_closeup.png)
 
 ![Procedural terrain: plateau base, sea, snow-capped ridge](docs/screenshots/terrain_biomes.png)
 
@@ -75,11 +99,21 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
 | Input | Action |
 |---|---|
 | RMB drag | Orbit camera |
-| W A S D | Pan over the surface |
+| W A S D / arrow keys | Smooth pan over the surface (speed scales with zoom altitude; ignored while typing in a text field) |
+| Q / E | Rotate (yaw) around the surface normal |
 | Mouse wheel | Zoom 6 m ➜ 4800 m (strategic CRT mode beyond 450 m, restored below ~420 m) |
 | 1 – 6 | Focus Infantry / Tank / Base / Titan / Orbital / Ridge (terrain) view |
-| LMB | Select; place the chosen structure/unit; pick link source/target |
-| Ctrl + LMB | Move order for the selected mobile unit |
+| LMB | Select unit / structure; place the chosen structure/unit; pick link source/target |
+| LMB drag | Box select (combat units preferred over buildings) |
+| Shift + LMB / drag | Toggle / add to the selection |
+| Double-click | Select all visible friendly units of that type |
+| RMB (click) | Move with formation spread · on an enemy: Attack · cancels build/arm tools |
+| A then LMB | Attack-Move (A arms the order when units are selected; arrows still pan sideways) |
+| P then LMB | Patrol between the current position and the clicked point |
+| X | Stop (halt + clear queued orders) |
+| Shift + any order | Queue it after the current order |
+| F1 / F2 / F3 / F4 | Attack / sensor / shield range rings · ALL friendly vs selection (also HUD pills ATK / SEN / SHD / ALL) |
+| Ctrl + LMB | Move order for the selection |
 | Esc / Del | Cancel tool / delete selected structure |
 | HUD build tabs | BASIC · ADVANCED · PRODUCTION · LOGISTICS · UNITS · EXPERIMENTALS |
 | HUD world panel | seed / climate preset / terrain & biome under cursor / weather — *Climate >*, *New Seed*, *Weather >*, *Auto* |
@@ -106,6 +140,8 @@ Godot 4.3's dummy renderer prints one harmless `mesh_get_surface_count` error pe
 ### Screenshots (optional, needs a GL context, e.g. Xvfb + Mesa)
 ```bash
 xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/screenshot.gd -- /tmp/shots
+# only some shots, e.g. the RTS combat + building close-ups:
+xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/screenshot.gd -- /tmp/shots rts_combat buildings_closeup industry_closeup
 ```
 Dev tools: `tools/terrain_stats.gd` (terrain/biome coverage per preset), `tools/gen_factions_doc.gd` (regenerates
 `docs/FACTIONS.md` from the faction database).
@@ -122,7 +158,8 @@ Dev tools: `tools/terrain_stats.gd` (terrain/biome coverage per preset), `tools/
 ```
 project.godot  scenes/main.tscn  shaders/  docs/  tests/  tools/
 scripts/core (scheduler, palette, mesh builder)  planet (sphere, generator, forests, weather)  factions
-        units  buildings  resources  defense  net  ui  main.gd
+        units  buildings (adjacency, building_art)  combat (weapons, projectiles)  game (unit commands)
+        resources  defense  net  ui (hud, range rings, order lines, selection marquee)  main.gd
 ```
 
 ## License

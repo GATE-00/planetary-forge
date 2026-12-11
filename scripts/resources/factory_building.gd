@@ -204,12 +204,8 @@ func _complete_upgrade(new_tier: int) -> void:
 	max_hp = base_max_hp * (1.0 + get_bonus("fortification"))
 	hp = max_hp * ratio
 	if is_inside_tree():
-		_add_tier_pip()
+		update_tier_visuals()
 	tier_upgraded.emit(tech_tier, self)
-
-
-func _add_tier_pip() -> void:
-	add_box(Vector3(0.9, 0.5, 0.5), Vector3(-8.0 + (tech_tier - 1) * 1.6, 7.7, 7.5), Palette.AMBER, null, 1.6)
 
 
 ## Default unit for auto-build (logistics depots build the player faction's carrier).
@@ -320,36 +316,27 @@ func sim_tick(dt: float) -> void:
 
 
 func _ready() -> void:
-	add_box(Vector3(18, 7, 14), Vector3(0, 3.5, 0), Palette.GUNMETAL)
-	add_box(Vector3(10, 5, 10), Vector3(-3, 9.5, 0), Palette.OLIVE_STEEL)
-	add_box(Vector3(6, 4, 1), Vector3(5, 3, 7.2), Palette.OBSIDIAN)
-	add_box(Vector3(18.4, 0.5, 14.4), Vector3(0, 7.2, 0), Palette.OBSIDIAN)
-	add_box(Vector3(5.2, 0.3, 0.3), Vector3(5, 5.2, 7.4), Palette.CYAN, null, 2.0)
-	add_box(Vector3(18.2, 0.5, 0.5), Vector3(0, 6.6, 7.2), Palette.CYAN, null, 1.2)
-	add_torus(1.6, 2.2, Vector3(6, 10.5, 0), Palette.AMBER, null, 1.8)
-	_role_details()
-	for t in range(2, tech_tier + 1):
-		_add_tier_pip()
-
-
-## Role-specific silhouette details on top of the shared factory hall.
-func _role_details() -> void:
 	match factory_role:
-		FactoryRole.BARRACKS:
-			for i in 3:
-				add_box(Vector3(3.0, 2.0, 3.0), Vector3(-6 + i * 4.0, 8.0, -4.0), Palette.OLIVE_STEEL)
-		FactoryRole.AIRFIELD:
-			add_box(Vector3(6.0, 0.25, 26.0), Vector3(14.0, 0.15, 0), Palette.OBSIDIAN)     # runway
-			for i in 6:
-				add_box(Vector3(0.4, 0.1, 1.6), Vector3(14.0, 0.32, -11 + i * 4.4), Palette.AMBER, null, 1.0)
-			add_cylinder(0.5, 0.6, 9.0, Vector3(8.5, 4.5, -6.0), Palette.GUNMETAL)       # control tower
-		FactoryRole.SHIPYARD:
-			add_box(Vector3(3.0, 14.0, 3.0), Vector3(-8.0, 7.0, 8.5), Palette.AMBER.darkened(0.3))   # gantry crane
-			add_box(Vector3(18.0, 1.4, 2.4), Vector3(-1.0, 13.5, 8.5), Palette.AMBER.darkened(0.3))
-		FactoryRole.LOGISTICS_DEPOT:
-			for i in 4:
-				add_box(Vector3(3.6, 3.0, 0.4), Vector3(-6.0 + i * 4.0, 1.5, -7.2), Palette.OBSIDIAN)   # loading bays
-			add_box(Vector3(14.0, 0.2, 0.3), Vector3(0, 3.4, -7.4), Palette.AMBER, null, 1.0)
+		FactoryRole.BARRACKS: art = BuildingArt.barracks(self)
+		FactoryRole.AIRFIELD: art = BuildingArt.airfield(self)
+		FactoryRole.SHIPYARD: art = BuildingArt.shipyard(self)
+		FactoryRole.LOGISTICS_DEPOT: art = BuildingArt.logistics_depot(self)
+		_: art = BuildingArt.vehicle_factory(self)
+	update_tier_visuals()
+
+
+## Light one amber chevron per tech tier (1..5) on the facade.
+func update_tier_visuals() -> void:
+	if art.has("chevrons"):
+		BuildingArt.set_chevrons(art.chevrons, tech_tier)
+
+
+func lit_tier_chevrons() -> int:
+	var n := 0
+	for pair in art.get("chevrons", []):
+		if pair[0].material_override == BuildingArt.mat("tier_on"):
+			n += 1
+	return n
 
 
 func info_lines() -> Array[String]:

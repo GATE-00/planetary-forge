@@ -57,12 +57,7 @@ func sim_tick(dt: float) -> void:
 
 
 func _ready() -> void:
-	add_box(Vector3(10, 4.5, 9), Vector3(0, 2.25, 0), Palette.GUNMETAL)
-	add_box(Vector3(10.4, 0.6, 9.4), Vector3(0, 4.8, 0), Palette.OBSIDIAN)
-	for i in 3:
-		add_box(Vector3(2.2, 2.4, 6.5), Vector3(-3.2 + i * 3.2, 6.3, 0), Palette.OLIVE_STEEL)
-		add_box(Vector3(2.3, 0.18, 0.4), Vector3(-3.2 + i * 3.2, 7.6, 3.1), Palette.GREEN, null, 2.0)
-	add_cylinder(0.8, 1.0, 6.0, Vector3(4.0, 7.5, -3.0), Palette.GUNMETAL)
+	art = BuildingArt.fabricator(self)
 
 
 func info_lines() -> Array[String]:

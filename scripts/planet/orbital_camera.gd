@@ -1,7 +1,8 @@
 class_name OrbitalCamera
 extends Camera3D
-## Spherical orbit camera. RMB drag = orbit, WASD = pan over the surface,
-## mouse wheel = zoom (6 m infantry-level .. 4800 m full-planet view), 1-5 = focus presets.
+## Spherical orbit camera. RMB drag = orbit, WASD / arrow keys = smooth pan along the camera's
+## local forward/right tangents (speed scales with zoom altitude), Q/E = yaw around the surface normal,
+## mouse wheel = zoom (6 m infantry-level .. 4800 m full-planet view), 1-6 = focus presets.
 
 const MIN_ZOOM := 6.0
 const MAX_ZOOM := 4800.0
@@ -24,6 +25,27 @@ var _target_zoom := 120.0
 var look_height := 0.0           ## raise the look-at point (to frame tall experimentals)
 var _target_height := 0.0
 var enable_input := true
+## Returns true while a text field has focus (WASD / Q / E are ignored then). Set by Main.
+var input_blocked: Callable = Callable()
+## Keys temporarily ignored for panning until released (e.g. A after it armed Attack-Move).
+var _suppressed := {}
+## Smoothed pan input (-1..1 right / forward) so panning eases in and out.
+var _pan_input := Vector2.ZERO
+const YAW_SPEED := 1.8           ## rad/s for Q / E
+const PAN_SMOOTH := 10.0
+
+
+## Ground speed (m/s) of WASD panning at a zoom altitude: precise up close, continent-gliding far out.
+static func pan_speed_for_zoom(z: float) -> float:
+	return clampf(z * 1.1, 6.0, 2600.0)
+
+
+func suppress_key(k: int) -> void:
+	_suppressed[k] = true
+
+
+func _key(k: int) -> bool:
+	return Input.is_key_pressed(k) and not _suppressed.has(k)
 
 
 func setup(p: Planet, start_dir: Vector3, start_zoom: float) -> void:
@@ -66,24 +88,38 @@ func pan(right: float, forward: float, dt: float) -> void:
 	var fwd := b * Vector3(-sin(yaw), 0, -cos(yaw))
 	var rgt := fwd.cross(b.y)
 	var disp := (fwd * forward + rgt * right)
-	var speed := clampf(_target_zoom * 0.9, 8.0, 1200.0)
+	var speed := pan_speed_for_zoom(_target_zoom) * minf(1.0, Vector2(right, forward).length())
 	var dist := speed * dt
 	var axis := _target_dir.cross(disp.normalized())
 	if axis.length_squared() > 1e-10:
 		_target_dir = _target_dir.rotated(axis.normalized(), dist / planet.radius).normalized()
 
 
+## Smoothed WASD / Q-E input step (x = right, y = forward). Also used directly by tests.
+func apply_input(want: Vector2, yaw_in: float, delta: float) -> void:
+	_pan_input = _pan_input.lerp(want.limit_length(1.0), 1.0 - exp(-PAN_SMOOTH * delta))
+	if _pan_input.length_squared() < 1e-5:
+		_pan_input = Vector2.ZERO
+	pan(_pan_input.x, _pan_input.y, delta)
+	yaw += yaw_in * YAW_SPEED * delta
+
+
 func _process(delta: float) -> void:
 	if planet == null:
 		return
-	if enable_input:
-		var f := 0.0
-		var r := 0.0
-		if Input.is_key_pressed(KEY_W): f += 1.0
-		if Input.is_key_pressed(KEY_S): f -= 1.0
-		if Input.is_key_pressed(KEY_D): r += 1.0
-		if Input.is_key_pressed(KEY_A): r -= 1.0
-		pan(r, f, delta)
+	for k in _suppressed.keys():
+		if not Input.is_key_pressed(k):
+			_suppressed.erase(k)
+	var want := Vector2.ZERO
+	var yaw_in := 0.0
+	if enable_input and not (input_blocked.is_valid() and input_blocked.call()):
+		if _key(KEY_W) or _key(KEY_UP): want.y += 1.0
+		if _key(KEY_S) or _key(KEY_DOWN): want.y -= 1.0
+		if _key(KEY_D) or _key(KEY_RIGHT): want.x += 1.0
+		if _key(KEY_A) or _key(KEY_LEFT): want.x -= 1.0
+		if _key(KEY_Q): yaw_in += 1.0
+		if _key(KEY_E): yaw_in -= 1.0
+	apply_input(want, yaw_in, delta)
 	var k := 1.0 - exp(-8.0 * delta)
 	focus_dir = focus_dir.slerp(_target_dir, k).normalized()
 	zoom = lerpf(zoom, _target_zoom, k)

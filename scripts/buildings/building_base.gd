@@ -25,12 +25,33 @@ var energy_sat := 1.0                    ## 0..1 grid satisfaction (set by Resou
 var manager: Node = null
 ## Offshore platforms (e.g. extractors on seabed deposits) may be built on SHALLOW/DEEP sea.
 var allow_offshore := false
+## Animated procedural architecture parts (see BuildingArt); empty for static structures.
+var art: Dictionary = {}
+var _art_t := 0.0
 
 
 func _init() -> void:
 	tier = ScaleTier.STRUCTURE
 	scale_meters = 6.0
 	visual_scale = 0.5
+	sensor_range = 24.0
+
+
+func is_structure() -> bool:
+	return true
+
+
+func _process(delta: float) -> void:
+	recoil = maxf(0.0, recoil - delta * 4.0)
+	if art.is_empty() or not is_visible_in_tree():
+		return
+	_art_t += delta
+	BuildingArt.animate(self, art, _art_t, delta)
+
+
+## Number of MeshInstance3D pieces in the procedural model (used by tests / LOD budgeting).
+func mesh_part_count() -> int:
+	return visual_root().find_children("*", "MeshInstance3D", true, false).size()
 
 
 func reset_stats() -> void:

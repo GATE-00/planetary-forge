@@ -10,8 +10,6 @@ var turret_yaw := 0.0
 const ATTACK_RANGE := 28.0
 const ATTACK_DAMAGE := 20.0
 const ATTACK_COOLDOWN := 1.2
-var attack_timer := 0.0
-var shots_fired := 0
 
 
 func _init() -> void:
@@ -22,6 +20,11 @@ func _init() -> void:
 	max_hp = 900.0
 	armor = 30.0
 	move_speed = 10.0
+	weapon_kind = Weapons.Kind.BALLISTIC
+	attack_range = ATTACK_RANGE
+	weapon_damage = ATTACK_DAMAGE
+	weapon_cooldown = ATTACK_COOLDOWN
+	sensor_range = 60.0
 	reset_stats()
 
 
@@ -90,22 +93,20 @@ func info_lines() -> Array[String]:
 	return l
 
 
-## Simple auto-combat: shoot the nearest enemy in range (used for skirmish raiders and friendly tanks).
-func auto_combat(dt: float, enemies: Array) -> UnitBase:
-	attack_timer = maxf(0.0, attack_timer - dt)
-	var best: UnitBase = null
-	var best_d := ATTACK_RANGE
-	for e in enemies:
-		if not is_instance_valid(e) or not e.is_alive():
-			continue
-		var d: float = planet.great_circle_distance(position, e.position) - e.scale_meters * 0.25
-		if d <= best_d:
-			best_d = d
-			best = e
-	if best != null:
-		aim_at_world(best.global_position if best.is_inside_tree() else best.position)
-		if attack_timer <= 0.0:
-			attack_timer = ATTACK_COOLDOWN
-			shots_fired += 1
-			best.take_damage(ATTACK_DAMAGE)
-	return best
+## Barrel tip in world space (projectiles + muzzle flash spawn here).
+func muzzle_point() -> Vector3:
+	if turret != null and turret.is_inside_tree():
+		return turret.to_global(Vector3(0, 0.5, -5.8))
+	return super.muzzle_point()
+
+
+var _barrel_rest := Vector3.ZERO
+
+
+func _process(delta: float) -> void:
+	if barrel == null:
+		return
+	if _barrel_rest == Vector3.ZERO:
+		_barrel_rest = barrel.position
+	recoil = maxf(0.0, recoil - delta * 3.5)
+	barrel.position = _barrel_rest + Vector3(0, 0, 0.9 * recoil * recoil)

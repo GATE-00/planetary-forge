@@ -20,6 +20,12 @@ func _init() -> void:
 	max_hp = 480.0
 	armor = 5.0
 	move_speed = 6.0
+	weapon_kind = Weapons.Kind.BALLISTIC
+	attack_range = 18.0
+	weapon_damage = 8.0
+	weapon_cooldown = 0.7
+	weapon_splash = 0.0
+	sensor_range = 40.0
 	reset_stats()
 	var rows := ceili(float(SOLDIER_COUNT) / COLUMNS)
 	for i in SOLDIER_COUNT:

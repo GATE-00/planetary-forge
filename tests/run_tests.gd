@@ -52,6 +52,12 @@ func _process(_delta: float) -> bool:
 	test_faction_asymmetry()
 	test_roster_runtime_and_hud()
 	test_weather_and_presets()
+	test_wasd_camera()
+	test_selection_and_orders()
+	test_range_rings()
+	test_building_designs()
+	test_projectile_physics()
+	test_combat_in_main()
 	print("\nRESULT: %d passed, %d failed (Godot %s)" % [passed, failed, Engine.get_version_info().string])
 	for c in root.get_children():
 		c.free()
@@ -1358,4 +1364,584 @@ func test_weather_and_presets() -> void:
 			and WeatherSystem.biome_weather(B.RAINFOREST, P.TEMPERATE) == WeatherSystem.Weather.RAIN, "AUTO weather follows the biome")
 	var info: Dictionary = m.network.get_server_info()
 	check(info.has("planet_seed") and ServerBrowser.parse_packet(ServerBrowser.serialize_packet(info)).has("planet_seed"), "server adverts carry the planet seed for client regeneration")
+	m.queue_free()
+
+
+# ---------------------------------------------------------------------------------
+# RTS controls, range rings, building art, projectile physics
+# ---------------------------------------------------------------------------------
+
+func _main_scene() -> Node:
+	root.size = Vector2i(1600, 900)      # headless default is 64x64: use the real RTS viewport for picking
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	return m
+
+
+func _snap_cam(m: Node, dir: Vector3, zoom: float, pitch := 1.25, yaw := 0.6) -> void:
+	m.camera.pitch = pitch
+	m.camera.yaw = yaw
+	m.camera.focus_on(dir, zoom)
+	m.camera.zoom = m.camera._target_zoom
+	m.camera.focus_dir = m.camera._target_dir
+	m.camera.look_height = 0.0
+	m.camera._target_height = 0.0
+	m.camera._apply()
+
+
+func _key_event(k: int, pressed := true) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = k
+	e.physical_keycode = k
+	e.pressed = pressed
+	return e
+
+
+func _mouse_button(btn: int, pos: Vector2, pressed: bool, shift := false) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = btn
+	e.position = pos
+	e.global_position = pos
+	e.pressed = pressed
+	e.shift_pressed = shift
+	return e
+
+
+func _mouse_motion(pos: Vector2, mask := MOUSE_BUTTON_MASK_LEFT) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = pos
+	e.global_position = pos
+	e.button_mask = mask
+	return e
+
+
+func _vec_ok(v: Vector3) -> bool:
+	return not (is_nan(v.x) or is_nan(v.y) or is_nan(v.z) or is_inf(v.x) or is_inf(v.y) or is_inf(v.z))
+
+
+func test_wasd_camera() -> void:
+	print("[WASD planetary camera]")
+	var planet := make_planet()
+	var cam := OrbitalCamera.new()
+	root.add_child(cam)
+	cam.setup(planet, Vector3(0, 0.3, 1.0), 20.0)
+	var d0 := cam._target_dir
+	var fwd0 := -cam.global_transform.basis.z
+	var ok := true
+	for i in 120:
+		cam.apply_input(Vector2(0, 1), 0.0, 1.0 / 60.0)
+		cam._process(1.0 / 60.0)
+		var alt := cam.global_position.length() - planet.get_elevation_at(cam.global_position)
+		if not _vec_ok(cam.global_position) or alt < 2.0:
+			ok = false
+	check(ok, "WASD forward pan: 120 frames, no NaN and no altitude collapse")
+	var moved := planet.great_circle_distance(d0 * planet.radius, cam._target_dir * planet.radius)
+	var step := cam._target_dir * planet.radius - d0 * planet.radius
+	check(moved > 5.0 and step.normalized().dot(fwd0) > 0.5, "W pans along the camera's forward tangent (%.1f m)" % moved)
+	check(near(cam.zoom, 20.0, 0.5), "panning keeps zoom altitude (%.1f m)" % cam.zoom)
+	# right tangent
+	var d1 := cam._target_dir
+	var right0 := cam.global_transform.basis.x
+	for i in 60:
+		cam.apply_input(Vector2(1, 0), 0.0, 1.0 / 60.0)
+	var rs := cam._target_dir * planet.radius - d1 * planet.radius
+	check(rs.length() > 1.0 and rs.normalized().dot(right0) > 0.5, "D pans along the camera's right tangent")
+	# zoom-scaled speed
+	check(OrbitalCamera.pan_speed_for_zoom(2000.0) > 50.0 * OrbitalCamera.pan_speed_for_zoom(20.0) / 2.0
+			and OrbitalCamera.pan_speed_for_zoom(6.0) >= 6.0, "pan speed scales with zoom altitude (precise close, fast far)")
+	cam._pan_input = Vector2.ZERO
+	var a := cam._target_dir
+	cam._target_zoom = 2000.0
+	cam.apply_input(Vector2(0, 1), 0.0, 0.5)
+	var far_move := planet.great_circle_distance(a * planet.radius, cam._target_dir * planet.radius)
+	cam._pan_input = Vector2.ZERO
+	var b := cam._target_dir
+	cam._target_zoom = 20.0
+	cam.apply_input(Vector2(0, 1), 0.0, 0.5)
+	var near_move := planet.great_circle_distance(b * planet.radius, cam._target_dir * planet.radius)
+	check(far_move > near_move * 20.0, "high-altitude pan glides %.0f m vs %.1f m close up" % [far_move, near_move])
+	# Q / E yaw
+	var y0 := cam.yaw
+	cam.apply_input(Vector2.ZERO, 1.0, 0.5)
+	check(cam.yaw > y0 + 0.5, "Q rotates yaw around the surface normal")
+	cam.apply_input(Vector2.ZERO, -1.0, 1.0)
+	check(cam.yaw < y0, "E rotates the other way")
+	# long pan over the pole region: still finite
+	cam._target_zoom = 1200.0
+	for i in 300:
+		cam.apply_input(Vector2(0.3, 1), 0.0, 0.05)
+		cam._process(0.05)
+	check(_vec_ok(cam.global_position) and cam.global_position.length() > planet.radius, "pan across the globe stays finite")
+	# A suppression (A armed Attack-Move) + text-field guard
+	cam.suppress_key(KEY_A)
+	check(cam._suppressed.has(KEY_A), "A can be suppressed for panning while it arms Attack-Move")
+	cam._process(0.016)
+	check(not cam._suppressed.has(KEY_A), "suppression clears once A is released")
+	cam.input_blocked = func() -> bool: return true
+	cam._pan_input = Vector2.ZERO
+	var c0 := cam._target_dir
+	cam._process(0.1)
+	check(cam._target_dir.is_equal_approx(c0), "camera ignores keys while a text field is focused")
+	cam.queue_free()
+	planet.queue_free()
+
+
+func test_selection_and_orders() -> void:
+	print("[unit selection + orders]")
+	var m := _main_scene()
+	var tank: TankUnit = m.showcase["tank"]
+	var tanks: Array = []
+	for u in m.mobile_units:
+		if u is TankUnit and u.team == 0:
+			tanks.append(u)
+	check(tanks.size() >= 3, "three showcase tanks")
+	_snap_cam(m, tank.position.normalized(), 45.0)
+	# --- single click with generous pick radius
+	var sp: Vector2 = m.camera.unproject_position(tank.global_position)
+	m._on_left_click(sp + Vector2(7, 5), false)
+	check(m.selected == tank and m.get_selection() == [tank], "left-click near a 4.5 m tank selects it (generous pick radius)")
+	var inf: InfantryBattalion = m.showcase["infantry"]
+	_snap_cam(m, inf.position.normalized(), 45.0)
+	m._on_left_click(m.camera.unproject_position(inf.global_position) + Vector2(8, -6), false)
+	check(m.selected == inf, "left-click selects a 1.2 m infantry battalion at RTS zoom")
+	m._on_left_click(Vector2(3, 3), false)
+	check(m.get_selection().is_empty(), "clicking empty ground clears the selection")
+	# --- box select via real mouse events (drag marquee)
+	_snap_cam(m, tank.position.normalized(), 70.0)
+	var r := Rect2(m.camera.unproject_position(tanks[0].global_position), Vector2.ZERO)
+	for t in tanks.slice(0, 3):
+		r = r.expand(m.camera.unproject_position(t.global_position))
+	r = r.grow(12.0)
+	m._unhandled_input(_mouse_button(MOUSE_BUTTON_LEFT, r.position, true))
+	m._unhandled_input(_mouse_motion(r.end))
+	check(m.dragging and m.drag_rect().size.x > 10.0, "drag draws a marquee rectangle")
+	m._unhandled_input(_mouse_button(MOUSE_BUTTON_LEFT, r.end, false))
+	var sel: Array = m.get_selection()
+	var all_mobile := sel.all(func(u): return not u.is_structure())
+	check(not m.dragging and sel.size() >= 3 and all_mobile and tanks.slice(0, 3).all(func(t): return sel.has(t)),
+			"box selection grabs the 3 tanks and prefers combat units over buildings (%d)" % sel.size())
+	# --- Shift toggles
+	m._on_left_click(m.camera.unproject_position(tanks[0].global_position), false, true)
+	check(not m.get_selection().has(tanks[0]) and m.get_selection().size() == sel.size() - 1, "Shift+click toggles a unit out")
+	m._on_left_click(m.camera.unproject_position(tanks[0].global_position), false, true)
+	check(m.get_selection().has(tanks[0]), "Shift+click toggles it back in")
+	# --- box with only structures selects the structures
+	var mono: BuildingBase = m.showcase["monolith"]
+	_snap_cam(m, mono.position.normalized(), 60.0)
+	var msp: Vector2 = m.camera.unproject_position(mono.global_position)
+	var got: Array = m.box_select(Rect2(msp - Vector2(6, 6), Vector2(12, 12)))
+	check(got.has(mono) and got.all(func(u): return u.is_structure()), "box over buildings only selects the buildings")
+	# --- double click: all visible friendly of the same type
+	_snap_cam(m, tank.position.normalized(), 70.0)
+	var same: Array = m.select_same_type(tank)
+	check(same.size() >= 3 and same.all(func(u): return u is TankUnit and u.display_name == "Tank"),
+			"double-click selects all visible friendly units of the same type (%d)" % same.size())
+	# --- move order with formation spread (through the NetworkManager)
+	var trio: Array = tanks.slice(0, 3)
+	m.set_selection(trio)
+	var acc0: int = m.network.accepted_commands
+	var dest: Vector3 = m.P(0, 14, tank.position)
+	m.issue_order(UnitBase.Order.MOVE, dest)
+	check(m.network.accepted_commands == acc0 + 1 and m.last_order_cmd.type == "unit_order", "orders dispatch as host-authoritative unit_order commands")
+	var pts: Array = trio.map(func(u): return u.order_point)
+	var spread := INF
+	for i in 3:
+		for j in range(i + 1, 3):
+			spread = minf(spread, (pts[i] as Vector3).distance_to(pts[j]))
+	check(trio.all(func(u): return u.order == UnitBase.Order.MOVE) and spread >= UnitCommands.spacing_for(trio) * 0.9,
+			"Move spreads the group into a formation (min gap %.1f m)" % spread)
+	var c := UnitCommands.centroid(pts)
+	check(m.planet.great_circle_distance(c, dest) < UnitCommands.spacing_for(trio), "formation is centred on the clicked point")
+	for i in 200:
+		for u in trio:
+			u.order_tick(0.1, [])
+	check(trio.all(func(u): return u.order == UnitBase.Order.NONE and m.planet.great_circle_distance(u.position, pts[trio.find(u)]) < 1.0),
+			"units arrive at their own formation slots and go idle")
+	# --- Attack order on an enemy (right-click)
+	var t1: TankUnit = trio[0]
+	m.set_selection([t1])
+	var enemy: TankUnit = m.spawn_tank(m.P(0, 40, t1.position), 1)
+	_snap_cam(m, enemy.position.normalized(), 80.0)
+	m._on_right_click(m.camera.unproject_position(enemy.global_position + enemy.global_position.normalized() * 1.5))
+	check(t1.order == UnitBase.Order.ATTACK and t1.attack_target == enemy, "right-click on an enemy issues Attack Target")
+	var closed := false
+	var fired0: int = m.projectiles.stats.fired
+	for i in 120:
+		t1.order_tick(0.1, [enemy])
+		m.projectiles.step(0.1)
+		if t1.shots_fired > 0 and not closed:
+			closed = true
+			check(t1.distance_to_unit(enemy) <= t1.attack_range + 0.01, "attacker closed to weapon range before firing")
+	check(t1.shots_fired > 0 and m.projectiles.stats.fired > fired0 and enemy.hp < enemy.max_hp,
+			"attacking unit fires animated projectiles that damage the target (%d shots)" % t1.shots_fired)
+	check(not t1.is_moving(), "attacker holds position while the target is in range")
+	# --- right-click ground = Move
+	var g: Variant = m.ground_point(m.camera.unproject_position(m.P(-6, 0, t1.position)))
+	m._on_right_click(m.camera.unproject_position(m.P(-6, 0, t1.position)))
+	check(g != null and t1.order == UnitBase.Order.MOVE, "right-click on terrain issues Move")
+	# --- Attack-Move via the A hotkey: engage on the way, then continue
+	var t2: TankUnit = trio[1]
+	t2.stop_orders()
+	m.set_selection([t2])
+	var foe: TankUnit = m.spawn_tank(m.P(0, 18, t2.position), 1)
+	foe.hp = 25.0
+	var am_dest: Vector3 = m.P(0, 34, t2.position)
+	m._unhandled_input(_key_event(KEY_A))
+	check(m.order_mode == "attack_move", "A arms Attack-Move when units are selected")
+	_snap_cam(m, am_dest.normalized(), 80.0)
+	m._on_left_click(m.camera.unproject_position(am_dest), false)
+	check(t2.order == UnitBase.Order.ATTACK_MOVE and m.order_mode == "", "left-click issues Attack-Move")
+	var engaged_seen := false
+	for i in 400:
+		t2.order_tick(0.1, [foe] if foe.is_alive() else [])
+		m.projectiles.step(0.1)
+		if t2.engaged == foe:
+			engaged_seen = true
+	check(engaged_seen and not foe.is_alive(), "Attack-Move engages the enemy met along the way")
+	check(t2.order == UnitBase.Order.NONE and m.planet.great_circle_distance(t2.position, am_dest) < 6.0,
+			"...then resumes and reaches its destination")
+	# --- Patrol via the P hotkey
+	var t3: TankUnit = trio[2]
+	t3.stop_orders()
+	m.set_selection([t3])
+	var start := t3.position
+	var pdest: Vector3 = m.P(10, 0, start)
+	m._unhandled_input(_key_event(KEY_P))
+	_snap_cam(m, pdest.normalized(), 60.0)
+	m._on_left_click(m.camera.unproject_position(pdest), false)
+	check(t3.order == UnitBase.Order.PATROL and t3.patrol_origin != null, "P + click issues Patrol")
+	var swapped := false
+	var returned := false
+	for i in 300:
+		t3.order_tick(0.1, [])
+		if t3.order_point != null and m.planet.great_circle_distance(t3.order_point, start) < 3.0:
+			swapped = true
+		if swapped and m.planet.great_circle_distance(t3.position, start) < 2.0:
+			returned = true
+	check(swapped and returned and t3.order == UnitBase.Order.PATROL, "patrol loops back and forth between origin and patrol point")
+	# --- Shift queue + Stop (X)
+	m.set_selection([t3])
+	m.issue_order(UnitBase.Order.MOVE, m.P(30, 0, start))
+	m.issue_order(UnitBase.Order.ATTACK_MOVE, m.P(0, 30, start), null, true)
+	check(t3.order == UnitBase.Order.MOVE and t3.order_queue.size() == 1, "Shift queues orders")
+	m._unhandled_input(_key_event(KEY_X))
+	check(t3.order == UnitBase.Order.NONE and t3.order_queue.is_empty() and t3.move_target == null, "X = Stop halts and clears queued orders")
+	check(m.hud.HOTKEY_HINT.contains("X Stop") and m.hud.HOTKEY_HINT.contains("A Attack-Move") and m.hud.HOTKEY_HINT.contains("Q/E"),
+			"HUD documents WASD / Q-E / A / P / X / F1-F4 hotkeys")
+	# --- order visuals
+	m.set_selection(trio)
+	m.issue_order(UnitBase.Order.MOVE, m.P(0, 10, start))
+	m.order_visuals.rebuild()
+	check(m.order_visuals.last_selection_rings == 3 and m.order_visuals.last_order_lines >= 3
+			and m.order_visuals.last_line_colors[0] == OrderVisuals.MOVE_COLOR, "selection rings + green Move lines drawn")
+	m.set_selection([t3])
+	m.issue_order(UnitBase.Order.PATROL, m.P(8, 8, start))
+	m.order_visuals.rebuild()
+	check(m.order_visuals.last_line_colors.has(OrderVisuals.PATROL_COLOR) and m.order_visuals.last_waypoints >= 2, "cyan patrol legs + waypoint rings")
+	m.queue_free()
+
+
+func test_range_rings() -> void:
+	print("[range ring overlays]")
+	var m := _main_scene()
+	var ro: RangeOverlay = m.range_overlay
+	var tank: TankUnit = m.showcase["tank"]
+	var turret: PointDefenseTurret = null
+	var gen: ShieldGenerator = null
+	for b in m.manager.buildings:
+		if b is PointDefenseTurret and turret == null:
+			turret = b
+		if b is ShieldGenerator and gen == null:
+			gen = b
+	check(tank.attack_range > 0 and tank.sensor_range > tank.attack_range and turret.attack_range == PointDefenseTurret.RANGE
+			and gen.shield_range == ShieldGenerator.DOME_RADIUS, "units/buildings expose attack / sensor / shield ranges")
+	var def := FactionDatabase.find_unit("is_veh5_siege_bastion_crawler")
+	var crawler := TankUnit.new()
+	crawler.apply_unit_def(def)
+	check(crawler.shield_range == 56.0 and not crawler.can_attack() and crawler.sensor_range > 0.0, "roster ranges come from FactionDatabase (shield radius 56 m)")
+	crawler.free()
+	m.set_selection([tank, turret, gen])
+	ro.rebuild()
+	check(ro.last_ring_count == 0, "no rings until a toggle is on")
+	m._unhandled_input(_key_event(KEY_F1))
+	check(ro.show_attack_range, "F1 toggles attack rings")
+	ro.rebuild()
+	check(ro.last_ring_count == 2 and ro.last_ring_kinds.all(func(k): return k == "attack"), "attack rings for the 2 armed selected entities")
+	ro.toggle("sensor")
+	ro.rebuild()
+	check(ro.last_ring_count == 5, "+ sensor rings for all 3 (%d)" % ro.last_ring_count)
+	ro.toggle("shield")
+	ro.rebuild()
+	check(ro.last_ring_count == 6 and ro.last_ring_kinds.has("shield"), "+ shield ring for the generator")
+	ro.set_toggle("attack", false)
+	ro.set_toggle("sensor", false)
+	ro.rebuild()
+	check(ro.last_ring_count == 1, "toggles are independent")
+	ro.set_toggle("attack", true)
+	ro.toggle("all")
+	ro.rebuild()
+	var friendly := 0
+	for u in m.get_tree().get_nodes_in_group("units"):
+		if u is UnitBase and u.planet == m.planet and u.team == 0 and u.is_alive() and (u.can_attack() or u.shield_range > 0.0):
+			friendly += 1
+	check(ro.show_all_ranges and ro.last_ring_count >= friendly - 1 and ro.last_ring_count > 6, "ALL mode shows rings for every friendly unit (%d)" % ro.last_ring_count)
+	ro.set_toggle("all", false)
+	# surface conformity on varied terrain
+	var ring := SurfaceDraw.ring_points(m.planet, tank.position, 60.0)
+	var conform := true
+	var on_radius := true
+	for p in ring:
+		var alt: float = p.length() - m.planet.get_elevation_at(p)
+		if alt < 0.2 or alt > SurfaceDraw.lift_for(60.0) + 0.05:
+			conform = false
+		if absf(m.planet.great_circle_distance(p, tank.position) - 60.0) > 0.6:
+			on_radius = false
+	check(ring.size() >= 40 and conform, "ring points hug the terrain just above the surface (never clip or sink)")
+	check(on_radius, "ring points lie on the great-circle radius")
+	# strategic CRT: 3D rings hidden, 2D list still available for the overlay
+	m._on_strategic_changed(true)
+	ro.rebuild()
+	check(not ro.visible and not ro.ring_list().is_empty(), "Strategic CRT hides 3D rings (2D projected rings drawn instead)")
+	m._on_strategic_changed(false)
+	ro.rebuild()
+	check(ro.visible and ro.last_ring_count > 0, "rings return when leaving Strategic CRT")
+	m.hud._refresh()
+	check(m.hud.range_buttons["attack"].button_pressed and m.hud.range_buttons.size() == 4, "HUD ATK/SEN/SHD/ALL toggle pills mirror state")
+	m.queue_free()
+
+
+func test_building_designs() -> void:
+	print("[building designs]")
+	var m := _main_scene()
+	var by_type := {}
+	for b in m.manager.buildings:
+		if not by_type.has(b.building_type):
+			by_type[b.building_type] = b
+	var min_parts := {B.MASS_EXTRACTOR: 15, B.POWER_GENERATOR: 22, B.PROCESSOR: 20, B.FACTORY: 25, B.POINT_DEFENSE: 18,
+			B.SHIELD_GENERATOR: 16, B.FABRICATOR: 18, B.MONOLITH: 12}
+	for t in min_parts:
+		var b: BuildingBase = by_type.get(t)
+		check(b != null and b.mesh_part_count() >= min_parts[t], "%s procedural model: %d parts" % [BuildingBase.TYPE_NAMES[t], b.mesh_part_count() if b != null else 0])
+	var roles := {"barracks": "strobe", "airfield": "radar", "shipyard": "trolleys", "depot": "strobe"}
+	for k in roles:
+		var f: FactoryBuilding = m.showcase.get(k)
+		check(f != null and f.art.has(roles[k]) and f.art.has("chevrons") and f.mesh_part_count() >= 25,
+				"%s design (%s, tier chevrons, %d parts)" % [k, roles[k], f.mesh_part_count() if f != null else 0])
+	var vf: FactoryBuilding = m.showcase["factory"]
+	check(vf.art.has("crane") and vf.art.has("strips") and vf.art.chevrons.size() == 5, "vehicle factory: bridge crane, assembly strips, 5 chevrons")
+	check(vf.lit_tier_chevrons() == vf.tech_tier, "tier chevrons lit = tech tier %d" % vf.tech_tier)
+	var bar: FactoryBuilding = m.showcase["barracks"]
+	var steps_ok := true
+	for t in range(bar.tech_tier + 1, 6):
+		bar.upgrade_to_tier(t, true)
+		if bar.lit_tier_chevrons() != t:
+			steps_ok = false
+	check(steps_ok and bar.tech_tier == 5 and bar.lit_tier_chevrons() == 5, "chevrons light up 1 -> 5 as the building upgrades")
+	var z0: float = vf.art.crane.position.z
+	vf._process(1.5)
+	check(not near(vf.art.crane.position.z, z0), "bridge crane slides along its rails")
+	var air: FactoryBuilding = m.showcase["airfield"]
+	var r0: float = air.art.radar.rotation.y
+	air._process(0.5)
+	check(not near(air.art.radar.rotation.y, r0), "control-tower radar dish rotates")
+	var ex: MassExtractor = m.showcase["extractor"]
+	var d0: float = ex.art.drill.rotation.y
+	ex._process(0.3)
+	check(ex.art.has("piston") and not near(ex.art.drill.rotation.y, d0), "extractor drill rotates + piston reciprocates")
+	check(m.showcase["smelter"].art.vents.size() == 4 and m.showcase["fabricator"].art.arms.size() == 2, "smelter furnace vents + fabricator gantry arms")
+	var mono: BuildingBase = m.showcase["monolith"]
+	check(mono.art.rings.size() == 3 and mono.art.has("crystal"), "Helios Monolith: floating energy rings + spire crystal")
+	var pg: BuildingBase = by_type[B.POWER_GENERATOR]
+	check(pg.art.rings.size() == 2 and pg.art.has("core"), "power generator: containment core + rings")
+	var tur: PointDefenseTurret = by_type[B.POINT_DEFENSE]
+	check(tur.art.barrels.size() == 2 and tur.head != null, "turret: rotating housing with twin barrels")
+	tur.aim_at_world(tur.global_position + tur.global_transform.basis.x * 20.0)
+	var hy: float = tur.head.rotation.y
+	tur.aim_at_world(tur.global_position - tur.global_transform.basis.z * 20.0)
+	check(not near(tur.head.rotation.y, hy), "turret housing tracks its target")
+	tur.recoil = 1.0
+	tur._process(0.0)
+	check(tur.art.barrels[0].position.z > -2.0 + 0.5, "barrels kick back on recoil")
+	tur._process(1.0)
+	check(near(tur.art.barrels[0].position.z, -2.0, 0.05), "recoil recovers")
+	var gen: ShieldGenerator = by_type[B.SHIELD_GENERATOR]
+	check(gen.art.rings.size() == 2 and gen.art.has("focus") and gen.dome != null, "shield generator: emitter rings, focus pylon, dome")
+	var dome_r: float = (gen.dome.mesh as SphereMesh).radius * gen.visual_scale
+	check(near(dome_r, ShieldGenerator.DOME_RADIUS, 0.01), "dome mesh matches the 16 m gameplay radius")
+	m.queue_free()
+
+
+func test_projectile_physics() -> void:
+	print("[projectile physics + combat FX]")
+	var planet := make_planet()
+	var pm := ProjectileManager.new()
+	root.add_child(pm)
+	pm.setup(planet, null)
+	var origin := Vector3(0, 0.3, 1.0)
+	var g := ProjectileManager.gravity_at(Vector3(3, 4, 5) * 400.0)
+	check(near(g.length(), ProjectileManager.GRAVITY) and g.normalized().dot(-Vector3(3, 4, 5).normalized()) > 0.9999, "gravity points radially at the planet centre")
+	var a := planet.snap_to_surface(planet.point_from_offset(origin, 0, 0), 2.0)
+	var to := planet.snap_to_surface(planet.point_from_offset(origin, 220, 40), 1.0)
+	var v := ProjectileManager.solve_ballistic(a, to, 6.0)
+	check(ProjectileManager.simulate(a, v, 6.0).distance_to(to) < 0.05, "ballistic solver lands within 5 cm after 6 s under radial gravity")
+	# ballistic shell: arc + hit
+	var shooter := TankUnit.new()
+	shooter.place_on_planet(planet, planet.point_from_offset(origin, 0, 0))
+	root.add_child(shooter)
+	var target := TankUnit.new()
+	target.team = 1
+	target.place_on_planet(planet, planet.point_from_offset(origin, 0, 25))
+	root.add_child(target)
+	var from := shooter.muzzle_point()
+	var p := pm.fire(shooter, target, Weapons.Kind.BALLISTIC, 60.0, from)
+	check(p != null and pm.active.size() == 1, "ballistic shell launched")
+	var chord_mid := (from + ProjectileManager.aim_point(target)) * 0.5
+	var peak := -INF
+	var aligned := true
+	for i in 240:
+		if pm.active.is_empty():
+			break
+		pm.step(1.0 / 60.0)
+		if p.alive:
+			peak = maxf(peak, p.position.length() - chord_mid.length())
+			if (-p.transform.basis.z).dot(p.velocity.normalized()) < 0.99:
+				aligned = false
+	check(peak > 0.05 and aligned, "shell flies an arc above the chord, oriented along its velocity (peak +%.2f m)" % peak)
+	check(target.hp < target.max_hp and pm.stats.hull_hits == 1 and pm.active.is_empty(), "shell hits the target and applies damage")
+	check(pm.fx_kinds().has("flash") and pm.fx_kinds().has("ring"), "impact flash + expanding ring spawned")
+	# artillery splash
+	var t2 := TankUnit.new()
+	t2.team = 1
+	t2.place_on_planet(planet, planet.point_from_offset(origin, 3, 26))
+	root.add_child(t2)
+	var hp1 := target.hp
+	var hp2 := t2.hp
+	pm.fire(shooter, target, Weapons.Kind.ARTILLERY, 80.0, from, 6.0)
+	for i in 600:
+		if pm.active.is_empty():
+			break
+		pm.step(1.0 / 60.0)
+	check(target.hp < hp1 and t2.hp < hp2 and pm.stats.splash_hits >= 1, "artillery arc detonates with splash damage on nearby enemies")
+	# homing missile vs moving target
+	var runner := TankUnit.new()
+	runner.team = 1
+	runner.place_on_planet(planet, planet.point_from_offset(origin, 30, 10))
+	root.add_child(runner)
+	runner.move_target = planet.snap_to_surface(planet.point_from_offset(origin, 30, 70))
+	var hp3 := runner.hp
+	var m := pm.fire(shooter, runner, Weapons.Kind.MISSILE, 70.0, from)
+	var v0 := m.velocity.normalized()
+	var turned := 0.0
+	for i in 600:
+		if pm.active.is_empty():
+			break
+		runner.step_move(1.0 / 60.0)
+		pm.step(1.0 / 60.0)
+		if m.alive:
+			turned = maxf(turned, rad_to_deg(v0.angle_to(m.velocity.normalized())))
+	check(runner.hp < hp3 and runner.is_moving() and pm.stats.missiles == 1, "homing missile tracks the moving target and detonates")
+	check(turned > 20.0, "missile flies a curved homing path (turned %.0f deg)" % turned)
+	# energy beam: instant
+	var hp4 := target.hp
+	pm.fire(shooter, target, Weapons.Kind.BEAM, 40.0, from)
+	check(target.hp < hp4 and pm.stats.beams == 1 and pm.fx_kinds().has("beam"), "energy beam hits instantly with a fading beam")
+	# plasma bolt
+	var hp5 := target.hp
+	pm.fire(shooter, target, Weapons.Kind.PLASMA, 30.0, from)
+	for i in 120:
+		if pm.active.is_empty():
+			break
+		pm.step(1.0 / 60.0)
+	check(target.hp < hp5, "plasma bolt flies straight and hits")
+	# personal shield absorbs
+	var shielded := TankUnit.new()
+	shielded.team = 1
+	shielded.max_shield = 500.0
+	shielded.reset_stats()
+	shielded.place_on_planet(planet, planet.point_from_offset(origin, -20, 10))
+	root.add_child(shielded)
+	var sh0: int = pm.stats.shield_hits
+	pm.fire(shooter, shielded, Weapons.Kind.BEAM, 100.0, from)
+	check(near(shielded.shield, 400.0) and near(shielded.hp, shielded.max_hp) and pm.stats.shield_hits == sh0 + 1, "active shield drains shield HP, not hull")
+	check(pm.fx_kinds().has("ripple"), "shield impact ripple spawned on the dome")
+	# Ironclad T5 stationary-only shield
+	var bastion := TankUnit.new()
+	bastion.apply_unit_def(FactionDatabase.find_unit("is_veh5_siege_bastion_crawler"))
+	bastion.team = 1
+	bastion.place_on_planet(planet, planet.point_from_offset(origin, -30, -10))
+	root.add_child(bastion)
+	var s0 := bastion.shield
+	pm.fire(shooter, bastion, Weapons.Kind.BEAM, 500.0, from)
+	check(bastion.shield < s0 and near(bastion.hp, bastion.max_hp), "Ironclad T5 Siege Bastion: stationary shield blocks")
+	bastion.move_target = planet.snap_to_surface(planet.point_from_offset(origin, -30, 40))
+	var s1 := bastion.shield
+	var hulls: int = pm.stats.hull_hits
+	pm.fire(shooter, bastion, Weapons.Kind.BEAM, 500.0, from)
+	check(near(bastion.shield, s1) and bastion.hp < bastion.max_hp and pm.stats.hull_hits == hulls + 1, "...moving: shield offline, hits go straight to hull")
+	# shield generator dome
+	var rm := ResourceManager.new()
+	rm.auto_step = false
+	root.add_child(rm)
+	var gen := ShieldGenerator.new()
+	gen.place_on_planet(planet, planet.point_from_offset(origin, 60, 60))
+	root.add_child(gen)
+	rm.register_building(gen)
+	var ally := TankUnit.new()
+	ally.place_on_planet(planet, planet.point_from_offset(origin, 66, 60))
+	root.add_child(ally)
+	rm.register_unit(ally)
+	pm.setup(planet, rm)
+	var enemy_gun := TankUnit.new()
+	enemy_gun.team = 1
+	enemy_gun.place_on_planet(planet, planet.point_from_offset(origin, 66, 90))
+	root.add_child(enemy_gun)
+	pm.fire(enemy_gun, ally, Weapons.Kind.BEAM, 150.0, enemy_gun.muzzle_point())
+	check(gen.shield_hp < ShieldGenerator.MAX_SHIELD and near(ally.hp, ally.max_hp) and gen.hits_taken == 1 and gen.hit_flash > 0.9,
+			"Shield Generator dome absorbs the hit and flashes")
+	# muzzle recoil on the firing unit
+	shooter.weapon_timer = 0.0
+	shooter.projectiles = pm
+	shooter.recoil = 0.0
+	shooter.fire_weapon(target)
+	check(shooter.recoil > 0.9 and shooter.shots_fired == 1, "firing unit gets recoil + muzzle flash")
+	# pooling: shells are reused
+	var before := pm.get_child_count()
+	for k in 3:
+		pm.fire(shooter, target, Weapons.Kind.BALLISTIC, 1.0, from)
+		for i in 120:
+			if pm.active.is_empty():
+				break
+			pm.step(1.0 / 60.0)
+	check(pm.get_child_count() <= before + 2, "projectiles + FX are pooled (no per-shot node growth)")
+	for n in [pm, shooter, target, t2, runner, shielded, bastion, rm, gen, ally, enemy_gun]:
+		n.queue_free()
+	planet.queue_free()
+
+
+func test_combat_in_main() -> void:
+	print("[combat in the main scene]")
+	var m := _main_scene()
+	m.spawn_skirmish_targets()
+	var raiders: Array = m.mobile_units.filter(func(u): return u.team == 1)
+	var hp0 := 0.0
+	for r in raiders:
+		hp0 += r.hp
+	var turret_shots := 0
+	for i in 120:
+		m.manager.step(0.1)
+		m._process(0.1)
+		m.projectiles.step(0.1)
+	var hp1 := 0.0
+	for r in raiders:
+		if is_instance_valid(r):
+			hp1 += r.hp
+	for b in m.manager.buildings:
+		if b is PointDefenseTurret:
+			turret_shots += b.shots_fired
+	check(m.projectiles.stats.fired > 0 and m.projectiles.stats.hits > 0, "units + turrets fire animated projectiles (%d fired, %d hits)" % [m.projectiles.stats.fired, m.projectiles.stats.hits])
+	check(turret_shots > 0 and hp1 < hp0, "defensive turrets engage raiders and deal damage")
+	check(m.projectiles.stats.shells > 0, "turret / tank cannons fire ballistic shells")
+	m._on_strategic_changed(true)
+	check(not m.projectiles.visible and not m.order_visuals.visible, "projectile FX + order lines hidden in Strategic CRT")
+	m._on_strategic_changed(false)
 	m.queue_free()

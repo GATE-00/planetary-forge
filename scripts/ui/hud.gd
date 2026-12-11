@@ -69,6 +69,11 @@ var factory_upgrade_btn: Button
 var factory_list: ItemList
 var factory_list_ids: Array[String] = []     ## ItemList index -> unit id ("" for tier headers)
 var _factory_sig := ""
+var command_panel: PanelContainer
+var command_label: Label
+var order_buttons := {}                ## "attack_move" / "patrol" / "stop" -> Button
+var range_buttons := {}                ## "attack" / "sensor" / "shield" / "all" -> Button
+const HOTKEY_HINT := "WASD/Arrows pan | Q/E rotate | Wheel zoom | RMB-drag orbit | LMB select, drag box, Shift add, dbl-click type | RMB move / attack | A Attack-Move | P Patrol | X Stop | F1-F4 ranges"
 
 
 # ---- styling ---------------------------------------------------------------------------
@@ -151,6 +156,7 @@ func setup(m: Node) -> void:
 	_build_card(root)
 	_build_factory_panel(root)
 	_build_build_panel(root)
+	_build_command_panel(root)
 	_build_multiplayer(root)
 	_build_world(root)
 	_build_factions(root)
@@ -327,11 +333,70 @@ func _build_build_panel(root: Control) -> void:
 	build_grid.add_theme_constant_override("separation", 6)
 	vb.add_child(build_grid)
 	var hint := Label.new()
-	hint.text = "RMB orbit | WASD pan | Wheel zoom | LMB select/place | Ctrl+LMB move | Esc cancel"
+	hint.text = HOTKEY_HINT
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(680, 0)
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color("6f8aa0"))
 	vb.add_child(hint)
 	_select_tab("BASIC")
+
+
+## Bottom-right RTS command card: order buttons + range-ring toggle pills.
+func _build_command_panel(root: Control) -> void:
+	command_panel = PanelContainer.new()
+	root.add_child(command_panel)
+	_place(command_panel, 1, 1, 1, 1, -490, -128, -10, -10)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	command_panel.add_child(vb)
+	command_label = Label.new()
+	command_label.add_theme_font_size_override("font_size", 12)
+	command_label.add_theme_color_override("font_color", Color("8fb3cc"))
+	vb.add_child(command_label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	vb.add_child(row)
+	for o in [["attack_move", "ATTACK-MOVE [A]", Palette.RED], ["patrol", "PATROL [P]", Palette.CYAN], ["stop", "STOP [X]", Palette.AMBER]]:
+		var b := _btn(row, o[1], func(): _on_order_button(o[0]), "Order for the selected units")
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_color_override("font_color", o[2])
+		order_buttons[o[0]] = b
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 6)
+	vb.add_child(row2)
+	for r in [["attack", "ATK RNG F1", Color(1.0, 0.45, 0.22)], ["sensor", "SEN RNG F2", Color(0.25, 0.92, 0.85)],
+			["shield", "SHD RNG F3", Color(0.32, 0.62, 1.0)], ["all", "ALL F4", Color("cfe6f5")]]:
+		var b2 := _btn(row2, r[1], func(): main.range_overlay.toggle(r[0]), "Toggle %s range rings" % r[0])
+		b2.toggle_mode = true
+		b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b2.add_theme_font_size_override("font_size", 12)
+		b2.add_theme_color_override("font_color", r[2])
+		b2.add_theme_stylebox_override("pressed", sb(Color(r[2], 0.22), r[2], 2, 10))
+		b2.add_theme_stylebox_override("normal", sb(Color("16212e"), Color(r[2], 0.45), 1, 10))
+		range_buttons[r[0]] = b2
+
+
+func _on_order_button(o: String) -> void:
+	match o:
+		"stop": main.stop_selected()
+		_: if main.has_commandable_selection(): main.arm_order(o)
+
+
+func _refresh_commands() -> void:
+	if command_panel == null:
+		return
+	var n: int = main.commandable_units().size()
+	var total: int = main.get_selection().size()
+	command_label.text = "SELECTED %d  (%d commandable)   RANGE RINGS: %s" % [total, n,
+			"ALL FRIENDLY" if main.range_overlay.show_all_ranges else "SELECTION"]
+	for k in order_buttons:
+		order_buttons[k].disabled = n == 0
+		if k != "stop":
+			order_buttons[k].set_pressed_no_signal(main.order_mode == k)
+	for k in range_buttons:
+		range_buttons[k].set_pressed_no_signal(main.range_overlay.is_enabled(k))
 
 
 func _select_tab(t: String) -> void:
@@ -503,9 +568,12 @@ func _refresh() -> void:
 		tool_label.text = "Placing: %s (click planet, Esc cancels)" % BuildingBase.TYPE_NAMES[main.placing_type]
 	elif main.link_mode:
 		tool_label.text = "Link: click source building" if main.link_source == null else "Link: click target building"
+	elif main.order_mode != "":
+		tool_label.text = "%s: left-click destination (Shift queues, Esc / RMB cancels)" % ("ATTACK-MOVE" if main.order_mode == "attack_move" else "PATROL")
 	else:
 		tool_label.text = ""
 	_refresh_card()
+	_refresh_commands()
 	_refresh_factory_panel()
 	if main.browser.listening:
 		_refresh_server_list()

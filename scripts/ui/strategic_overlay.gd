@@ -50,11 +50,34 @@ func _draw() -> void:
 		if sp2 == null:
 			continue
 		_draw_unit(sp2, u)
-	var sel: Node = main.selected
-	if sel != null and is_instance_valid(sel) and sel is UnitBase:
+	_draw_range_rings()
+	for sel in main.get_selection():
 		var ssp: Variant = project(sel.position)
 		if ssp != null:
 			_selection_brackets(ssp, 16.0 if not (sel is MountainExperimental) else 28.0)
+
+
+## 2D-projected equivalents of the 3D range rings (which are hidden in Strategic CRT mode).
+func _draw_range_rings() -> void:
+	if main.range_overlay == null:
+		return
+	for r in main.range_overlay.ring_list():
+		var pts: PackedVector3Array = r[0]
+		var col: Color = r[1]
+		var step := maxi(1, pts.size() / 64)
+		var line := PackedVector2Array()
+		var i := 0
+		while i <= pts.size():
+			var sp: Variant = project(pts[i % pts.size()])
+			if sp == null:
+				if line.size() >= 2:
+					draw_polyline(line, col, 1.4)
+				line = PackedVector2Array()
+			else:
+				line.append(sp)
+			i += step
+		if line.size() >= 2:
+			draw_polyline(line, col, 1.4)
 
 
 func _team_color(u: UnitBase) -> Color:

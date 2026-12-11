@@ -55,6 +55,32 @@ var visual_scale := 1.0
 @export var custom_model_scene: PackedScene
 var _visual_root: Node3D
 
+# ---- weapons, sensors and RTS orders -----------------------------------------------------
+enum Order { NONE, MOVE, ATTACK, ATTACK_MOVE, PATROL }
+const ORDER_NAMES := ["Idle", "Move", "Attack", "Attack-Move", "Patrol"]
+## Range-ring radii (meters along the surface). 0 = none (no ring drawn).
+var attack_range := 0.0
+var sensor_range := 0.0
+var shield_range := 0.0
+var weapon_kind: int = -1                ## Weapons.Kind, -1 = unarmed
+var weapon_damage := 0.0
+var weapon_cooldown := 1.0
+var weapon_splash := 0.0
+var weapon_timer := 0.0
+var shots_fired := 0
+## ProjectileManager that turns shots into animated projectiles (null = instant hit, e.g. headless tests).
+var projectiles: Node = null
+## World-space velocity (m/s) from the last movement step (used for projectile lead).
+var velocity := Vector3.ZERO
+var order: int = Order.NONE
+var order_point: Variant = null          ## Vector3 destination of MOVE / ATTACK_MOVE / PATROL
+var attack_target = null                 ## UnitBase for ATTACK (untyped: may be freed)
+var patrol_origin: Variant = null        ## PATROL loops between patrol_origin and order_point
+var order_queue: Array = []              ## Shift-queued orders [{order, point, target}]
+var engaged = null                       ## enemy currently engaged by ATTACK_MOVE / PATROL
+## 0..1 weapon recoil impulse (decays; visuals kick barrels back with it).
+var recoil := 0.0
+
 
 ## All procedural visuals are parented here so a unit's meshes can be resized without touching its transform.
 func visual_root() -> Node3D:
@@ -117,6 +143,7 @@ func is_alive() -> bool:
 ## Advance toward move_target along the great circle. Returns true while moving.
 func step_move(dt: float) -> bool:
 	if planet == null or move_target == null:
+		velocity = Vector3.ZERO
 		return false
 	var target: Vector3 = move_target
 	var old := position
@@ -130,6 +157,7 @@ func step_move(dt: float) -> bool:
 	blocked = false
 	position = planet.snap_to_surface(next, surface_offset())
 	var delta := position - old
+	velocity = delta / maxf(dt, 1e-4)
 	if delta.length_squared() > 1e-8:
 		var local := planet.get_surface_basis(position).inverse() * delta
 		heading = atan2(-local.x, -local.z)
@@ -191,6 +219,16 @@ func apply_unit_def(d: Dictionary) -> void:
 	shield_stationary_only = bool(special_rules.get("shield_stationary_only", false))
 	max_shield = float(special_rules.get("shield_strength", special_rules.get("personal_shield", 0.0)))
 	shield_recharge = float(special_rules.get("shield_recharge", max_shield * 0.02))
+	var w := Weapons.for_role(int(d.unit_role), int(d.get("tier", 1)), int(d.get("faction_id", -1)))
+	weapon_kind = w.kind
+	attack_range = w.range
+	weapon_damage = w.damage
+	weapon_cooldown = w.cooldown
+	weapon_splash = w.splash
+	sensor_range = w.sensor
+	shield_range = float(special_rules.get("shield_radius", 0.0))
+	if shield_range <= 0.0 and max_shield > 0.0:
+		shield_range = maxf(scale_meters * 0.9, 2.0)
 	reset_stats()
 
 
@@ -209,7 +247,212 @@ func info_lines() -> Array[String]:
 	if max_shield > 0.0:
 		lines.append("Shield: %d / %d%s" % [roundi(shield), roundi(max_shield),
 				"  (stationary only)" if shield_stationary_only else ""])
+	if can_attack():
+		lines.append("Weapon: %s  %.0f dmg / %.1f s  range %.0f m%s" % [Weapons.kind_name(weapon_kind), weapon_damage,
+				weapon_cooldown, attack_range, ("  splash %.0f m" % weapon_splash) if weapon_splash > 0.0 else ""])
+	if sensor_range > 0.0 or shield_range > 0.0:
+		lines.append("Sensors %.0f m%s" % [sensor_range, ("   Shield radius %.0f m" % shield_range) if shield_range > 0.0 else ""])
+	if not is_structure():
+		lines.append("Order: %s%s" % [ORDER_NAMES[order], ("  (+%d queued)" % order_queue.size()) if not order_queue.is_empty() else ""])
 	return lines
+
+
+# ---- combat + RTS orders ---------------------------------------------------------------
+
+func is_structure() -> bool:
+	return false
+
+
+func can_attack() -> bool:
+	return weapon_kind >= 0 and weapon_damage > 0.0 and attack_range > 0.0
+
+
+## Range used for actually firing (spider bots get a high-ground bonus).
+func effective_attack_range() -> float:
+	return attack_range
+
+
+func damage_multiplier() -> float:
+	return 1.0
+
+
+## Engagement radius while attack-moving / patrolling: weapon range, stretched toward sensor range.
+func aggro_range() -> float:
+	return maxf(effective_attack_range(), minf(sensor_range, effective_attack_range() * 1.6))
+
+
+## Surface distance to another unit's hull edge.
+func distance_to_unit(u: Node) -> float:
+	var d: float = planet.great_circle_distance(position, u.position) if planet != null else position.distance_to(u.position)
+	return d - u.scale_meters * 0.25
+
+
+func acquire_enemy(foes: Array, radius: float) -> UnitBase:
+	var best: UnitBase = null
+	var best_d := radius
+	for e in foes:
+		if not is_instance_valid(e) or e == self or not e.is_alive() or e.team == team:
+			continue
+		var d := distance_to_unit(e)
+		if d <= best_d:
+			best_d = d
+			best = e
+	return best
+
+
+## Give an order. `queue` (Shift) appends it after the current one instead of replacing it.
+func issue_order(kind: int, point: Variant = null, target = null, queue := false) -> void:
+	var o := {"order": kind, "point": point, "target": target}
+	if queue and order != Order.NONE:
+		order_queue.append(o)
+		return
+	order_queue.clear()
+	_begin_order(o)
+
+
+func _begin_order(o: Dictionary) -> void:
+	order = o.order
+	order_point = o.point
+	if order_point != null and planet != null:
+		order_point = planet.snap_to_surface(order_point)
+	attack_target = o.target
+	engaged = null
+	patrol_origin = null
+	blocked = false
+	match order:
+		Order.MOVE, Order.ATTACK_MOVE:
+			move_target = order_point
+		Order.PATROL:
+			patrol_origin = planet.snap_to_surface(position) if planet != null else position
+			move_target = order_point
+		_:
+			move_target = null
+
+
+## Stop: halt and clear every queued order.
+func stop_orders() -> void:
+	order_queue.clear()
+	order = Order.NONE
+	order_point = null
+	attack_target = null
+	engaged = null
+	patrol_origin = null
+	move_target = null
+
+
+func _complete_order() -> void:
+	if not order_queue.is_empty():
+		_begin_order(order_queue.pop_front())
+		return
+	order = Order.NONE
+	order_point = null
+	attack_target = null
+	engaged = null
+	patrol_origin = null
+
+
+func _arrived(p: Vector3) -> bool:
+	return planet == null or planet.great_circle_distance(position, p) < 0.6
+
+
+func _target_alive(t) -> bool:
+	return t != null and is_instance_valid(t) and t.is_alive()
+
+
+## Per-frame order execution + movement + weapon fire. `foes` = live hostile units/structures.
+func order_tick(dt: float, foes: Array) -> void:
+	weapon_timer = maxf(0.0, weapon_timer - dt)
+	var fire_at: UnitBase = null
+	match order:
+		Order.ATTACK:
+			if not _target_alive(attack_target):
+				move_target = null
+				_complete_order()
+			else:
+				var reach := effective_attack_range() if can_attack() else 4.0
+				if distance_to_unit(attack_target) > reach * 0.9:
+					move_target = attack_target.position
+				else:
+					move_target = null
+					if can_attack():
+						fire_at = attack_target
+					else:
+						_complete_order()
+		Order.ATTACK_MOVE, Order.PATROL:
+			var enemy: UnitBase = acquire_enemy(foes, aggro_range()) if can_attack() else null
+			if enemy != null:
+				engaged = enemy
+				if distance_to_unit(enemy) > effective_attack_range() * 0.9:
+					move_target = enemy.position
+				else:
+					move_target = null
+					fire_at = enemy
+			else:
+				engaged = null
+				if order_point != null:
+					if _arrived(order_point) or blocked:
+						blocked = false
+						if order == Order.PATROL and patrol_origin != null:
+							var back: Vector3 = patrol_origin
+							patrol_origin = order_point
+							order_point = back
+							move_target = order_point
+						else:
+							move_target = null
+							_complete_order()
+					else:
+						move_target = order_point
+		Order.MOVE:
+			if move_target == null:
+				_complete_order()
+	step_move(dt)
+	regen_shield(dt)
+	if can_attack():
+		if fire_at == null:
+			fire_at = acquire_enemy(foes, effective_attack_range())   # opportunistic fire on the move / idle
+		if fire_at != null:
+			aim_at_world(ProjectileManager.aim_point(fire_at))
+			if weapon_timer <= 0.0 and distance_to_unit(fire_at) <= effective_attack_range():
+				fire_weapon(fire_at)
+				weapon_timer = weapon_cooldown
+
+
+## Legacy helper: shoot the nearest enemy in range without moving (skirmish raiders / tests).
+func auto_combat(dt: float, enemies: Array) -> UnitBase:
+	weapon_timer = maxf(0.0, weapon_timer - dt)
+	var best := acquire_enemy(enemies, effective_attack_range())
+	if best != null:
+		aim_at_world(best.global_position if best.is_inside_tree() else best.position)
+		if weapon_timer <= 0.0:
+			weapon_timer = weapon_cooldown
+			fire_weapon(best)
+	return best
+
+
+## Fire one shot: an animated projectile when a ProjectileManager is wired, otherwise an instant hit.
+func fire_weapon(target: UnitBase) -> void:
+	shots_fired += 1
+	recoil = 1.0
+	var dmg := weapon_damage * damage_multiplier()
+	if projectiles != null and is_instance_valid(projectiles):
+		projectiles.fire(self, target, weapon_kind, dmg, muzzle_point(), weapon_splash)
+	else:
+		target.take_damage(dmg)
+	_on_weapon_fired(target)
+
+
+## World-space muzzle position (overridden by turreted units for barrel tips).
+func muzzle_point() -> Vector3:
+	var base := global_position if is_inside_tree() else position
+	return base + base.normalized() * maxf(scale_meters * 0.5, 0.8)
+
+
+func aim_at_world(_point: Vector3) -> void:
+	pass
+
+
+func _on_weapon_fired(_target: UnitBase) -> void:
+	pass
 
 
 # ---- procedural visual helpers -------------------------------------------------

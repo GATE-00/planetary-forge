@@ -19,6 +19,12 @@ func _init() -> void:
 	max_hp = 3200.0
 	armor = 35.0
 	move_speed = 11.0
+	weapon_kind = Weapons.Kind.ARTILLERY
+	attack_range = 90.0
+	weapon_damage = 60.0
+	weapon_cooldown = 3.5
+	weapon_splash = 4.0
+	sensor_range = 110.0
 	reset_stats()
 
 

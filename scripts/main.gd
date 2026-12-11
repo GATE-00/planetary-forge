@@ -18,14 +18,29 @@ var units_root: Node3D
 var base_dir: Vector3
 var entities: Dictionary = {}          ## net_id -> Node
 var _next_id := 1
-var selected: Node = null
+var selected: Node = null              ## primary selection (HUD card / factory panel)
+var selection: Array = []              ## every selected unit / structure
+var projectiles: ProjectileManager
+var range_overlay: RangeOverlay
+var order_visuals: OrderVisuals
+var selection_overlay: SelectionOverlay
+## Armed order waiting for a left-click: "" / "attack_move" / "patrol".
+var order_mode := ""
+var dragging := false
+var _lmb_down := false
+var _drag_start := Vector2.ZERO
+var _drag_now := Vector2.ZERO
+var _pending_double := false
+var _rmb_down_pos := Vector2.ZERO
+var last_order_cmd: Dictionary = {}
+const DRAG_THRESHOLD := 8.0
+const PICK_MIN_PX := 16.0
 var placing_type := -1                 ## BuildingType being placed, or -1
 var placing_role := -1                 ## FactoryRole when placing a production building
 var link_mode := false
 var link_source: BuildingBase = null
 var showcase := {}                     ## name -> Node (infantry, tank, titan, factory ...)
 var mobile_units: Array[UnitBase] = []
-var _marker: MeshInstance3D
 var placing_unit := ""                 ## "tank" / "infantry" / "titan" while placing a unit
 var strategic_mode := false
 var overlay: StrategicOverlay
@@ -75,7 +90,20 @@ func _ready() -> void:
 	add_child(camera)
 	camera.current = true
 	camera.setup(planet, base_dir, 150.0)
+	projectiles = ProjectileManager.new()
+	projectiles.name = "Projectiles"
+	add_child(projectiles)
+	projectiles.setup(planet, manager)
 	populate_world()
+	range_overlay = RangeOverlay.new()
+	range_overlay.name = "RangeOverlay"
+	add_child(range_overlay)
+	range_overlay.setup(self)
+	order_visuals = OrderVisuals.new()
+	order_visuals.name = "OrderVisuals"
+	add_child(order_visuals)
+	order_visuals.setup(self)
+	camera.input_blocked = is_typing
 	swarm = DroneSwarm.new()
 	swarm.name = "DroneSwarm"
 	add_child(swarm)
@@ -90,6 +118,14 @@ func _ready() -> void:
 	hud.name = "HUD"
 	add_child(hud)
 	hud.setup(self)
+	var sl := CanvasLayer.new()
+	sl.name = "SelectionLayer"
+	sl.layer = 9
+	add_child(sl)
+	selection_overlay = SelectionOverlay.new()
+	selection_overlay.name = "SelectionOverlay"
+	sl.add_child(selection_overlay)
+	selection_overlay.setup(self)
 
 
 func _build_environment() -> void:
@@ -180,6 +216,12 @@ func _on_strategic_changed(on: bool) -> void:
 		weather.set_strategic(on)
 	overlay.visible = on
 	crt_rect.visible = on
+	if projectiles != null:
+		projectiles.visible = not on
+	if range_overlay != null:
+		range_overlay.rebuild()
+	if order_visuals != null:
+		order_visuals.rebuild()
 
 
 func _apply_strategic(n: Node) -> void:
@@ -377,6 +419,7 @@ func create_building(t: int, pos: Vector3, role := -1) -> BuildingBase:
 		b.free()
 		return null
 	b.place_on_planet(planet, pos)
+	b.projectiles = projectiles
 	structures.add_child(b)
 	manager.register_building(b)
 	if b is PowerGenerator:
@@ -408,6 +451,7 @@ func create_link(a: BuildingBase, b: BuildingBase, kind := -1, mode := -1) -> Lo
 
 
 func _register_unit(u: UnitBase) -> void:
+	u.projectiles = projectiles
 	units_root.add_child(u)
 	manager.register_unit(u)
 	u.died.connect(_on_unit_died)
@@ -419,6 +463,9 @@ func _register_unit(u: UnitBase) -> void:
 func _on_unit_died(unit: UnitBase) -> void:
 	if is_instance_valid(unit):
 		mobile_units.erase(unit)
+		selection.erase(unit)
+		if selected == unit:
+			selected = null
 		unit.queue_free()
 
 
@@ -575,7 +622,9 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 		"order":
 			var u: Node = entities.get(int(cmd.unit_id))
 			if u is UnitBase:
-				u.move_target = planet.snap_to_surface(cmd.target)
+				u.issue_order(UnitBase.Order.MOVE, cmd.target)
+		"unit_order":
+			_apply_unit_order(cmd)
 		"remove":
 			var e: Node = entities.get(int(cmd.id))
 			if e is BuildingBase and is_instance_valid(e):
@@ -604,47 +653,33 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 
 # ---- per-frame ---------------------------------------------------------------------
 
-func _update_marker() -> void:
-	if _marker == null:
-		var t := TorusMesh.new()
-		t.inner_radius = 0.9
-		t.outer_radius = 1.0
-		_marker = MeshInstance3D.new()
-		_marker.mesh = t
-		_marker.material_override = UnitBase.make_material(Color(0.3, 1.0, 0.5), 2.0)
-		add_child(_marker)
-	if selected != null and is_instance_valid(selected) and selected is UnitBase:
-		var r := maxf(selected.scale_meters * 0.6, 2.5)
-		if selected is BuildingBase:
-			r = maxf(r, selected.footprint_radius + 1.0)
-		if selected is MountainExperimental:
-			r = 60.0
-		if selected is NavalUnit:
-			r = 20.0
-		_marker.visible = not strategic_mode
-		_marker.global_transform = Transform3D(selected.global_transform.basis.orthonormalized().scaled(Vector3(r, r, r)), selected.global_position + selected.global_transform.basis.y * 0.3)
-	else:
-		_marker.visible = false
-
-
 func _process(delta: float) -> void:
-	_update_marker()
 	var friendly_units := manager.hostiles_of(1)
 	var hostile_units := manager.hostiles_of(0)
 	for u in mobile_units.duplicate():
 		if not is_instance_valid(u):
 			mobile_units.erase(u)
 			continue
-		u.step_move(delta)
-		if u is TankUnit or u is SpiderBot:
-			var foes := hostile_units if u.team == 0 else friendly_units
-			u.auto_combat(delta, foes)
+		u.order_tick(delta, hostile_units if u.team == 0 else friendly_units)
+	if not selection.is_empty():
+		selection = selection.filter(func(n): return is_instance_valid(n) and n.is_alive())
 
 
 # ---- input ------------------------------------------------------------------------
 
+## True while a LineEdit / TextEdit has keyboard focus (hotkeys + WASD must not fire while typing).
+func is_typing() -> bool:
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	var f := vp.gui_get_focus_owner()
+	return f is LineEdit or f is TextEdit
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if is_typing():
+			return
 		match event.keycode:
 			KEY_1: focus_preset(1)
 			KEY_2: focus_preset(2)
@@ -654,8 +689,51 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_6: focus_preset(6)
 			KEY_ESCAPE: cancel_tools()
 			KEY_DELETE: delete_selected()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_on_left_click(event.position, event.ctrl_pressed)
+			KEY_A:
+				if has_commandable_selection():
+					arm_order("attack_move")
+					camera.suppress_key(KEY_A)      # A arms Attack-Move instead of panning left
+			KEY_P:
+				if has_commandable_selection():
+					arm_order("patrol")
+			KEY_X: stop_selected()
+			KEY_F1: range_overlay.toggle("attack")
+			KEY_F2: range_overlay.toggle("sensor")
+			KEY_F3: range_overlay.toggle("shield")
+			KEY_F4: range_overlay.toggle("all")
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_lmb_down = true
+				dragging = false
+				_drag_start = mb.position
+				_drag_now = mb.position
+				_pending_double = mb.double_click
+			elif _lmb_down:
+				_lmb_down = false
+				if dragging:
+					dragging = false
+					box_select(drag_rect(), mb.shift_pressed)
+				elif _pending_double:
+					select_same_type(pick_entity(mb.position), mb.shift_pressed)
+				else:
+					_on_left_click(mb.position, mb.ctrl_pressed, mb.shift_pressed)
+				_pending_double = false
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_rmb_down_pos = mb.position
+			elif mb.position.distance_to(_rmb_down_pos) < DRAG_THRESHOLD:
+				_on_right_click(mb.position, mb.shift_pressed)
+	elif event is InputEventMouseMotion and _lmb_down:
+		_drag_now = event.position
+		if not dragging and _drag_now.distance_to(_drag_start) > DRAG_THRESHOLD \
+				and placing_type < 0 and placing_unit == "" and not link_mode and order_mode == "":
+			dragging = true
+
+
+func drag_rect() -> Rect2:
+	return Rect2(_drag_start, Vector2.ZERO).expand(_drag_now).abs()
 
 
 func focus_preset(n: int) -> void:
@@ -689,6 +767,7 @@ func focus_preset(n: int) -> void:
 
 
 func cancel_tools() -> void:
+	order_mode = ""
 	placing_type = -1
 	placing_unit = ""
 	link_mode = false
@@ -714,6 +793,7 @@ func begin_link_mode() -> void:
 func delete_selected() -> void:
 	if selected is BuildingBase and is_instance_valid(selected):
 		request_command({"type": "remove", "id": selected.get_meta("net_id")})
+		selection.erase(selected)
 		selected = null
 
 
@@ -723,30 +803,204 @@ func ground_point(screen: Vector2) -> Variant:
 	return planet.ray_hit(o, d)
 
 
+## Screen-space pick with a generous radius (>= PICK_MIN_PX) so 1.2 m infantry and 4.5 m tanks are
+## easy to click at RTS zoom. Mobile units win ties against the structures they stand next to.
 func pick_entity(screen: Vector2) -> Node:
-	var o := camera.project_ray_origin(screen)
-	var d := camera.project_ray_normal(screen)
 	var best: Node = null
-	var best_t := INF
+	var best_score := INF
+	var cam_pos := camera.global_position
+	var right := camera.global_transform.basis.x
 	for u in get_tree().get_nodes_in_group("units"):
-		if not (u is UnitBase) or not u.is_inside_tree():
+		if not (u is UnitBase) or u.planet != planet or not u.is_inside_tree() or not u.is_alive():
 			continue
-		var r := maxf(u.scale_meters * 0.5, 2.0)
+		var base: Vector3 = u.global_position
+		var c: Vector3 = base + base.normalized() * (u.scale_meters * 0.4)
+		if camera.is_position_behind(c) or not StrategicOverlay.facing_camera(cam_pos, base):
+			continue
+		var sp := camera.unproject_position(c)
+		var r_world: float = maxf(u.scale_meters * 0.6, 1.0)
 		if u is BuildingBase:
-			r = maxf(r, u.footprint_radius)
-		var c: Vector3 = u.global_position + u.global_transform.basis.y * (u.scale_meters * 0.5)
-		var oc := c - o
-		var t := oc.dot(d)
-		if t < 0.0:
+			r_world = maxf(r_world, u.footprint_radius)
+		var r_px := maxf(sp.distance_to(camera.unproject_position(c + right * r_world)), PICK_MIN_PX)
+		var d := sp.distance_to(screen)
+		if d > r_px:
 			continue
-		var miss := (oc - d * t).length()
-		if miss <= r and t < best_t:
-			best_t = t
+		var score := d / r_px + (0.35 if u is BuildingBase else 0.0)
+		if score < best_score:
+			best_score = score
 			best = u
 	return best
 
 
-func _on_left_click(screen: Vector2, ctrl: bool) -> void:
+## Screen position of a unit (null when behind the camera or over the horizon).
+func screen_pos_of(u: Node3D) -> Variant:
+	var base := u.global_position
+	if camera.is_position_behind(base) or not StrategicOverlay.facing_camera(camera.global_position, base):
+		return null
+	return camera.unproject_position(base)
+
+
+# ---- selection ------------------------------------------------------------------------------
+
+## Live selection (falls back to the single `selected` node, e.g. when set directly by tests / HUD).
+func get_selection() -> Array:
+	var out: Array = []
+	for n in selection:
+		if is_instance_valid(n) and n is UnitBase and n.is_alive():
+			out.append(n)
+	if out.is_empty() and selected != null and is_instance_valid(selected) and selected is UnitBase:
+		out.append(selected)
+	return out
+
+
+func set_selection(nodes: Array) -> void:
+	selection = []
+	for n in nodes:
+		if n is UnitBase and is_instance_valid(n) and not selection.has(n):
+			selection.append(n)
+	selected = selection[0] if not selection.is_empty() else null
+
+
+## Friendly mobile units in the selection (the ones that take orders).
+func commandable_units() -> Array:
+	return get_selection().filter(func(u): return u.team == 0 and not u.is_structure())
+
+
+func has_commandable_selection() -> bool:
+	return not commandable_units().is_empty()
+
+
+## Box selection: friendly units whose screen position falls inside `rect`. Combat units win over
+## structures when both are boxed. `additive` (Shift) adds to the current selection.
+func box_select(rect: Rect2, additive := false) -> Array:
+	var mobiles: Array = []
+	var structs: Array = []
+	for u in get_tree().get_nodes_in_group("units"):
+		if not (u is UnitBase) or u.planet != planet or u.team != 0 or not u.is_alive() or not u.is_inside_tree():
+			continue
+		var sp: Variant = screen_pos_of(u)
+		if sp == null or not rect.grow(2.0).has_point(sp):
+			continue
+		(structs if u.is_structure() else mobiles).append(u)
+	var picked := mobiles if not mobiles.is_empty() else structs
+	if additive:
+		var merged := get_selection()
+		for u in picked:
+			if not merged.has(u):
+				merged.append(u)
+		picked = merged
+	set_selection(picked)
+	return picked
+
+
+## Double-click: every on-screen friendly unit of the same type.
+func select_same_type(u: Node, additive := false) -> Array:
+	if not (u is UnitBase) or u.team != 0:
+		_on_left_click(_drag_start, false, additive)
+		return get_selection()
+	var key := UnitCommands.type_key(u)
+	var vp := get_viewport().get_visible_rect()
+	var out: Array = get_selection() if additive else []
+	for o in get_tree().get_nodes_in_group("units"):
+		if o is UnitBase and o.planet == planet and o.team == 0 and o.is_alive() and o.is_inside_tree() and UnitCommands.type_key(o) == key:
+			var sp: Variant = screen_pos_of(o)
+			if sp != null and vp.has_point(sp) and not out.has(o):
+				out.append(o)
+	if not out.has(u):
+		out.push_front(u)
+	set_selection(out)
+	return out
+
+
+## Shift + click toggles a unit in / out of the selection.
+func toggle_in_selection(u: Node) -> void:
+	var cur := get_selection()
+	if cur.has(u):
+		cur.erase(u)
+	else:
+		cur.append(u)
+	set_selection(cur)
+
+
+# ---- orders ---------------------------------------------------------------------------------
+
+func arm_order(mode: String) -> void:
+	placing_type = -1
+	placing_unit = ""
+	link_mode = false
+	order_mode = mode
+
+
+## Send an order for the commandable selection through the (host-authoritative) NetworkManager.
+func issue_order(kind: int, point: Variant = null, target: Node = null, queue := false, units: Array = []) -> void:
+	var us := units if not units.is_empty() else commandable_units()
+	if us.is_empty():
+		return
+	var ids: Array = []
+	for u in us:
+		if u.has_meta("net_id"):
+			ids.append(int(u.get_meta("net_id")))
+	ids.sort()
+	var cmd := {"type": "unit_order", "order": kind, "unit_ids": ids, "queue": queue}
+	if point != null:
+		cmd["target"] = point
+	if target != null and target.has_meta("net_id"):
+		cmd["target_id"] = int(target.get_meta("net_id"))
+	last_order_cmd = cmd
+	request_command(cmd)
+
+
+func stop_selected() -> void:
+	order_mode = ""
+	issue_order(UnitBase.Order.NONE)
+
+
+## Host + clients: apply a unit_order deterministically (same formation slots on every peer).
+func _apply_unit_order(cmd: Dictionary) -> void:
+	var us: Array = []
+	for id in cmd.get("unit_ids", []):
+		var n: Node = entities.get(int(id))
+		if n is UnitBase and is_instance_valid(n) and n.is_alive() and not n.is_structure():
+			us.append(n)
+	if us.is_empty():
+		return
+	var kind := int(cmd.get("order", UnitBase.Order.MOVE))
+	var queue := bool(cmd.get("queue", false))
+	match kind:
+		UnitBase.Order.NONE:
+			for u in us:
+				u.stop_orders()
+		UnitBase.Order.ATTACK:
+			var t: Node = entities.get(int(cmd.get("target_id", -1)))
+			if t is UnitBase and is_instance_valid(t) and t.is_alive():
+				for u in us:
+					u.issue_order(UnitBase.Order.ATTACK, null, t, queue)
+		_:
+			if not cmd.has("target"):
+				return
+			var slots := UnitCommands.formation_slots(planet, cmd.target, UnitCommands.centroid(us), us.size(),
+					UnitCommands.spacing_for(us))
+			var assigned := UnitCommands.assign_slots(us, slots)
+			for u in us:
+				u.issue_order(kind, assigned[u], null, queue)
+
+
+func _on_right_click(screen: Vector2, shift := false) -> void:
+	if placing_type >= 0 or placing_unit != "" or link_mode or order_mode != "":
+		cancel_tools()
+		return
+	if not has_commandable_selection():
+		return
+	var picked := pick_entity(screen)
+	if picked is UnitBase and picked.team != 0:
+		issue_order(UnitBase.Order.ATTACK, null, picked, shift)
+		return
+	var hit: Variant = ground_point(screen)
+	if hit != null:
+		issue_order(UnitBase.Order.MOVE, hit, null, shift)
+
+
+func _on_left_click(screen: Vector2, ctrl: bool, shift := false) -> void:
 	if placing_unit != "":
 		var uhit: Variant = ground_point(screen)
 		if uhit != null:
@@ -768,12 +1022,26 @@ func _on_left_click(screen: Vector2, ctrl: bool) -> void:
 				link_source = null
 				link_mode = false
 		return
-	if ctrl and selected is UnitBase and not (selected is BuildingBase):
+	if order_mode != "":
+		var kind := UnitBase.Order.ATTACK_MOVE if order_mode == "attack_move" else UnitBase.Order.PATROL
+		if kind == UnitBase.Order.ATTACK_MOVE and picked is UnitBase and picked.team != 0:
+			issue_order(UnitBase.Order.ATTACK, null, picked, shift)
+		else:
+			var ghit: Variant = ground_point(screen)
+			if ghit != null:
+				issue_order(kind, ghit, null, shift)
+		if not shift:
+			order_mode = ""
+		return
+	if ctrl and has_commandable_selection():
 		var hit2: Variant = ground_point(screen)
 		if hit2 != null:
-			request_command({"type": "order", "unit_id": selected.get_meta("net_id"), "target": hit2})
+			issue_order(UnitBase.Order.MOVE, hit2, null, shift)
 		return
-	selected = picked
+	if shift and picked is UnitBase and picked.team == 0:
+		toggle_in_selection(picked)
+		return
+	set_selection([picked] if picked != null else [])
 
 
 # ---- planet seed / climate / weather -------------------------------------------------------------

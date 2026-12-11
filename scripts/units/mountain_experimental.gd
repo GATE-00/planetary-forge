@@ -38,6 +38,13 @@ func _init() -> void:
 	max_shield = 20000.0
 	shield_recharge = 150.0
 	move_speed = 3.0
+	weapon_kind = Weapons.Kind.BEAM
+	attack_range = 90.0
+	weapon_damage = 160.0
+	weapon_cooldown = 1.4
+	weapon_splash = 3.0
+	sensor_range = 160.0
+	shield_range = 28.0
 	reset_stats()
 
 

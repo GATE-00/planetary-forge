@@ -20,7 +20,7 @@ The planet is a sphere centred on the world origin with radius **1828.18 m** (se
 * `get_surface_basis(pos)` → basis with +Y = outward normal, +X = east, −Z = north
 * `great_circle_distance(a, b)` → `R * atan2(|a×b|, a·b)` (numerically stable, exact)
 * `point_from_offset(origin, east, north)` → rotate along the great circle by `dist / R`
-* `ray_hit(origin, dir)` → bounding-sphere entry + ray march against the heightfield (no physics bodies)
+* `ray_hit(origin, dir)` → bounding-sphere entry (or the eye itself when a low RTS camera is inside the 150 m terrain bound) + ray march against the heightfield (no physics bodies)
 * Mesh: cube-sphere `ArrayMesh` (padded grid → seam-free normals), shaded by `shaders/planet_surface.gdshader`
   (vertex attributes: `COLOR.rgb` biome albedo, `COLOR.a` water depth, `UV.x` snow, `UV.y` start-plateau plating).
 
@@ -119,10 +119,38 @@ carrier on every route** → deliver.
 
 ## 6. Defense (`scripts/defense/`)
 
-* `PointDefenseTurret` — closest-hostile acquisition, rotating head, tracer fire, adjacency fire-rate/fortification.
+* `PointDefenseTurret` — closest-hostile acquisition, tracking twin-barrel housing with recoil, shells via the
+  `ProjectileManager` (instant hit when none is wired, e.g. headless unit tests), adjacency fire-rate/fortification.
 * `ShieldGenerator` — dome (Fresnel shader) absorbs damage for everything inside; damage routing is installed on
   every unit by `ResourceManager.register_*`; recharges from the grid, adjacency-boosted.
 * `FortifiedWall` — 5 000 HP / 60 armor segment that fortifies neighbouring turrets/shields.
+
+### 6a. Weapons, projectiles and combat FX (`scripts/combat/`)
+
+* `Weapons.for_role(role, tier, faction)` → `{kind, range, damage, cooldown, splash, sensor}` for every roster unit
+  (BALLISTIC, ARTILLERY, MISSILE, BEAM, PLASMA; Helios turns cannons into prism beams, Ironclad experimentals mount siege
+  artillery). Prototype units/buildings set their own `attack_range`, `sensor_range`, `shield_range`.
+* `ProjectileManager` (one per scene, pooled `Projectile` nodes + pooled FX meshes) integrates at 90 Hz substeps with gravity
+  `-pos.normalized() * 9.81` (radial). `solve_ballistic` uses a uniform-gravity first guess corrected by 4 shooting iterations
+  through the same integrator (lands within cm); artillery uses lofted flight times. Missiles boost, then steer at a turn
+  rate that grows with age, keep 3 m terrain clearance and proximity-fuse. Beams apply instantly.
+* `apply_hit` is shield-aware: a same-team Shield Generator dome covering the target, or the target's own active shield
+  (`UnitBase.is_shield_active(is_moving())` — the Ironclad T5 bastion's shield is offline while moving), produces a ripple
+  ring on the dome; otherwise a hull flash + ring. Splash damage falls off linearly.
+
+### 6b. RTS orders (`UnitBase.order_tick`, `scripts/game/unit_commands.gd`, `main.gd`)
+
+* Orders: `MOVE`, `ATTACK` (close to 90 % of weapon range, then hold and fire), `ATTACK_MOVE` (engage anything within the
+  aggro radius = weapon range stretched toward sensor range, then resume), `PATROL` (swap origin/destination on arrival),
+  Stop; Shift appends to `order_queue`. All units fire opportunistically at enemies in range while moving or idle.
+* Main sends `{"type": "unit_order", "order", "unit_ids", "target" | "target_id", "queue"}` through `NetworkManager`; every
+  peer applies it with the same deterministic `UnitCommands.formation_slots` grid (rows across the travel direction,
+  spacing from the largest unit) + greedy slot assignment.
+* Picking is screen-space (projected hull radius, min 16 px; mobile units beat structures on ties), box selection projects
+  every friendly unit into the marquee rect, double-click matches `UnitCommands.type_key`.
+* Visuals: `OrderVisuals` (selection rings, order ribbons, pulsing waypoints) and `RangeOverlay` (attack / sensor / shield
+  rings, cached per unit) build surface-conforming ribbons with `SurfaceDraw` into `ImmediateMesh`es; `SelectionOverlay`
+  draws the marquee; `StrategicOverlay` projects the rings in CRT mode.
 
 ## 7. Host-based multiplayer + open server browser (`scripts/net/`)
 
@@ -183,10 +211,14 @@ bloom **0.04**, HDR threshold **1.35** (softlight blend) and every emissive goes
 
 ## 11. Tests
 
-`tests/run_tests.gd` (run via `tests/run_tests.sh`, 375 checks) covers spherical math, scale hierarchy, adjacency (1–4
+`tests/run_tests.gd` (run via `tests/run_tests.sh`, 480 checks) covers spherical math, scale hierarchy, adjacency (1–4
 storages, caps, removal), the 3-stage resource chain, defense, scheduler, networking + server browser, camera, main
 scene, HUD, strategic CRT mode, **bloom limits**, **4 factions × T1–T5 × land/air/sea**, **generator determinism (same
 seed ⇒ same planet, incl. the threaded build)**, **all six terrain types present**, **LAND/AIR/SEA/AMPHIBIOUS
 passability** (tank stopped at the ridge, spider climbs it), **can_build_at**, spider/air/naval prototypes, extractor tiers
 + offshore deposits, **all 4 logistics modes** (route validity, rail > truck > airship throughput, Monolith hand-off),
-**factory roles** (each building produces its unit class; depots add carriers), **5-8 units per faction/building/tier rosters**, **cumulative factory tier upgrades**, **Helios vs Syndicate vs Zephyr vs Terran shield / climbing asymmetry** (incl. stationary-only shields) and the factory HUD panel/FACTIONS filters and **presets → weather + CRT hiding**.
+**factory roles** (each building produces its unit class; depots add carriers), **5-8 units per faction/building/tier rosters**, **cumulative factory tier upgrades**, **Helios vs Syndicate vs Zephyr vs Terran shield / climbing asymmetry** (incl. stationary-only shields) and the factory HUD panel/FACTIONS filters and **presets → weather + CRT hiding**, plus **WASD/Q-E camera**
+(no NaN / altitude collapse, zoom-scaled speed), **click / box / Shift / double-click selection**, **Move (formation),
+Attack, Attack-Move, Patrol, Stop + queueing**, **range-ring toggles + terrain conformity**, **building art + tier
+chevrons + animation**, and **projectile physics** (radial-gravity ballistic arcs, artillery splash, homing missiles vs
+moving targets, beams, shield vs hull hits incl. the Ironclad stationary-only shield and Shield Generator domes).

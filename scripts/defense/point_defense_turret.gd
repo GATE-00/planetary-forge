@@ -10,9 +10,7 @@ const DAMAGE := 25.0
 
 var target: UnitBase = null
 var cooldown := 0.0
-var shots_fired := 0
 var head: Node3D
-var barrel: MeshInstance3D
 
 
 func _init() -> void:
@@ -23,6 +21,11 @@ func _init() -> void:
 	scale_meters = 5.0
 	max_hp = 700.0
 	armor = 25.0
+	weapon_kind = Weapons.Kind.BALLISTIC
+	attack_range = RANGE
+	weapon_damage = DAMAGE
+	weapon_cooldown = BASE_COOLDOWN
+	sensor_range = 55.0
 	reset_stats()
 
 
@@ -52,10 +55,27 @@ func acquire_target(candidates: Array) -> UnitBase:
 	return best
 
 
+## Fire one shot: animated twin-barrel shell via the ProjectileManager (main scene) or an instant hit.
+## Returns the instant damage dealt (0 when the shell is still in flight).
 func fire_at(u: UnitBase) -> float:
 	shots_fired += 1
-	_spawn_tracer(u)
+	recoil = 1.0
+	if projectiles != null and is_instance_valid(projectiles):
+		projectiles.fire(self, u, weapon_kind, DAMAGE, muzzle_point(), 0.0)
+		return 0.0
 	return u.take_damage(DAMAGE)
+
+
+var _barrel_toggle := 0
+
+
+## Alternating barrel tips of the rotating housing.
+func muzzle_point() -> Vector3:
+	var bars: Array = art.get("barrels", [])
+	if not bars.is_empty() and is_inside_tree():
+		_barrel_toggle = (_barrel_toggle + 1) % bars.size()
+		return (bars[_barrel_toggle] as Node3D).to_global(Vector3(0, 0, -3.9))
+	return super.muzzle_point()
 
 
 func sim_tick(dt: float) -> void:
@@ -73,41 +93,20 @@ func sim_tick(dt: float) -> void:
 
 func _aim(u: UnitBase) -> void:
 	if head != null and is_inside_tree() and u.is_inside_tree():
-		var local := to_local(u.global_position)
+		var local := visual_root().to_local(u.global_position)
+		var want := atan2(-local.x, -local.z)
+		head.rotation.y = lerp_angle(head.rotation.y, want, 0.35)
+
+
+func aim_at_world(point: Vector3) -> void:
+	if head != null and is_inside_tree():
+		var local := visual_root().to_local(point)
 		head.rotation.y = atan2(-local.x, -local.z)
 
 
-func _spawn_tracer(u: UnitBase) -> void:
-	if not is_inside_tree() or not u.is_inside_tree() or not is_visible_in_tree():
-		return
-	var from := global_position + global_transform.basis.y * 5.5
-	var to := u.global_position + u.global_transform.basis.y * (u.scale_meters * 0.5)
-	var m := ImmediateMesh.new()
-	m.surface_begin(Mesh.PRIMITIVE_LINES)
-	m.surface_add_vertex(from)
-	m.surface_add_vertex(to)
-	m.surface_end()
-	var mi := MeshInstance3D.new()
-	mi.mesh = m
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.85, 0.3)
-	mi.material_override = mat
-	var host: Node = get_tree().current_scene if get_tree().current_scene != null else get_tree().root
-	host.add_child(mi)
-	get_tree().create_timer(0.08).timeout.connect(mi.queue_free)
-
-
 func _ready() -> void:
-	add_cylinder(2.6, 3.2, 3.0, Vector3(0, 1.5, 0), Palette.GUNMETAL)
-	add_torus(2.4, 2.8, Vector3(0, 3.1, 0), Palette.CYAN, null, 1.5)
-	head = Node3D.new()
-	head.position = Vector3(0, 4.0, 0)
-	visual_root().add_child(head)
-	add_box(Vector3(3, 2, 3.4), Vector3.ZERO, Palette.OLIVE_STEEL, head)
-	barrel = add_cylinder(0.3, 0.3, 4.5, Vector3(0, 0.2, -3.2), Palette.OBSIDIAN, head)
-	barrel.rotation.x = PI / 2.0
-	add_torus(0.25, 0.5, Vector3(0, 0.2, -5.4), Palette.AMBER, head, 2.0).rotation.x = PI / 2.0
+	art = BuildingArt.turret(self)
+	head = art.head
 
 
 func info_lines() -> Array[String]:

@@ -10,6 +10,9 @@ const BASE_RECHARGE := 80.0
 var shield_hp := MAX_SHIELD
 var dome: MeshInstance3D
 var absorbed_total := 0.0
+## 0..1 impact flash on the dome (set by ProjectileManager shield hits, decays).
+var hit_flash := 0.0
+var hits_taken := 0
 
 
 func _init() -> void:
@@ -20,6 +23,8 @@ func _init() -> void:
 	scale_meters = 5.5
 	max_hp = 800.0
 	armor = 20.0
+	shield_range = DOME_RADIUS
+	sensor_range = 30.0
 	reset_stats()
 
 
@@ -43,18 +48,24 @@ func absorb(amount: float) -> float:
 	return amount - taken
 
 
+func flash_hit() -> void:
+	hit_flash = 1.0
+	hits_taken += 1
+
+
 func sim_tick(dt: float) -> void:
 	shield_hp = minf(MAX_SHIELD, shield_hp + recharge_rate() * dt)
+	hit_flash = maxf(0.0, hit_flash - dt * 3.0)
 	if dome != null and visible:
 		dome.visible = shield_hp > 1.0
-		(dome.material_override as ShaderMaterial).set_shader_parameter("strength", 0.35 + 0.65 * (shield_hp / MAX_SHIELD))
+		(dome.material_override as ShaderMaterial).set_shader_parameter("strength",
+				0.35 + 0.65 * (shield_hp / MAX_SHIELD) + 1.2 * hit_flash)
 
 
 func _ready() -> void:
-	add_cylinder(2.0, 3.8, 4.0, Vector3(0, 2, 0), Palette.OBSIDIAN)
-	add_torus(2.4, 3.0, Vector3(0, 4.2, 0), Palette.CYAN, null, 2.0)
-	add_sphere(1.6, Vector3(0, 6.0, 0), Palette.CYAN, null, 3.0)
-	dome = add_shield_dome(DOME_RADIUS, Vector3(0, 0, 0))
+	art = BuildingArt.shield_generator(self)
+	# The dome lives under the 0.5-scaled visual root: undo that so it matches the 16 m gameplay radius.
+	dome = add_shield_dome(DOME_RADIUS / maxf(visual_scale, 0.01), Vector3(0, 0, 0))
 
 
 func info_lines() -> Array[String]:

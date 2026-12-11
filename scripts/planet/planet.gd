@@ -447,7 +447,9 @@ func ray_hit(origin: Vector3, direction: Vector3) -> Variant:
 	if not terrain_enabled:
 		var t0 := _sphere_t(origin, d, radius)
 		return origin + d * t0 if t0 >= 0.0 else null
-	var t_start := maxf(0.0, _sphere_t(origin, d, radius + PlanetGenerator.MAX_HEIGHT))
+	# Inside the terrain's outer bound (low RTS camera): march from the eye, not from the far exit point.
+	var inside_bound := origin.length() <= radius + PlanetGenerator.MAX_HEIGHT
+	var t_start := 0.0 if inside_bound else maxf(0.0, _sphere_t(origin, d, radius + PlanetGenerator.MAX_HEIGHT))
 	if _sphere_t(origin, d, radius + PlanetGenerator.MAX_HEIGHT) < 0.0 and origin.length() > radius + PlanetGenerator.MAX_HEIGHT:
 		return null
 	var t_end := _sphere_t(origin, d, radius)

@@ -27,6 +27,12 @@ func _init() -> void:
 	max_hp = 1100.0
 	armor = 25.0
 	move_speed = 9.0
+	weapon_kind = Weapons.Kind.BALLISTIC
+	attack_range = ATTACK_RANGE
+	weapon_damage = ATTACK_DAMAGE
+	weapon_cooldown = 0.8
+	weapon_splash = 0.0
+	sensor_range = 70.0
 	reset_stats()
 
 
@@ -115,27 +121,14 @@ func info_lines() -> Array[String]:
 	return l
 
 
-## Auto-combat: twin autocannons engage the nearest enemy in range (+20% range on high ground).
-var attack_timer := 0.0
-var shots_fired := 0
+## Twin autocannons: +20% range and +15% damage when standing on hills / mountains.
+func _high_ground() -> bool:
+	return planet != null and planet.get_terrain_at(position) in [PlanetGenerator.TerrainType.MOUNTAINS, PlanetGenerator.TerrainType.HILLS]
 
 
-func auto_combat(dt: float, enemies: Array) -> UnitBase:
-	attack_timer = maxf(0.0, attack_timer - dt)
-	var high := planet != null and planet.get_terrain_at(position) in [PlanetGenerator.TerrainType.MOUNTAINS, PlanetGenerator.TerrainType.HILLS]
-	var best: UnitBase = null
-	var best_d := ATTACK_RANGE * (1.2 if high else 1.0)
-	for e in enemies:
-		if not is_instance_valid(e) or not e.is_alive():
-			continue
-		var d: float = planet.great_circle_distance(position, e.position) - e.scale_meters * 0.25
-		if d <= best_d:
-			best_d = d
-			best = e
-	if best != null:
-		aim_at_world(best.global_position if best.is_inside_tree() else best.position)
-		if attack_timer <= 0.0:
-			attack_timer = 0.8
-			shots_fired += 1
-			best.take_damage(ATTACK_DAMAGE * (1.15 if high else 1.0))
-	return best
+func effective_attack_range() -> float:
+	return attack_range * (1.2 if _high_ground() else 1.0)
+
+
+func damage_multiplier() -> float:
+	return 1.15 if _high_ground() else 1.0

@@ -68,7 +68,7 @@ func hostiles_of(team: int) -> Array:
 
 func _route_damage(unit: UnitBase, amount: float) -> float:
 	for b in buildings:
-		if b is ShieldGenerator and b != unit and b.shield_hp > 0.0 and b.covers(unit):
+		if b is ShieldGenerator and b != unit and b.team == unit.team and b.shield_hp > 0.0 and b.covers(unit):
 			amount = b.absorb(amount)
 			if amount <= 0.0:
 				return 0.0

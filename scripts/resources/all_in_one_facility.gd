@@ -105,12 +105,7 @@ func _hand_off() -> void:
 
 
 func _ready() -> void:
-	var obs := make_armor_material(Color("101319"), 0.28, 1.4, Color("ffcf5a"), 0.6)
-	var dark := make_armor_material(Color("1a1f27"), 0.32, 1.6)
-	add_custom(MeshBuilder.tapered_box(Vector2(12, 12), Vector2(9, 9), 2.0), Vector3(0, 1.0, 0), dark)
-	add_custom(MeshBuilder.tapered_box(Vector2(6.5, 6.5), Vector2(2.2, 2.2), 16.0), Vector3(0, 10.0, 0), obs)
-	add_torus(4.2, 4.7, Vector3(0, 2.3, 0), Palette.CYAN, null, 1.4)
-	add_sphere(0.9, Vector3(0, 18.6, 0), Color("ffcf5a"), null, 1.8)
+	art = BuildingArt.monolith(self)
 
 
 func info_lines() -> Array[String]:
