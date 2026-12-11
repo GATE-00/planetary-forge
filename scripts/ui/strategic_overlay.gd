@@ -238,17 +238,17 @@ func _draw_links() -> void:
 		for i in rn.nodes.size():
 			for j in rn.edges[i]:
 				if j > i:
-					_draw_polyline3d([rn.nodes[i], rn.nodes[j]])
+					_draw_polyline3d([rn.nodes[i], rn.nodes[j]], true)
 
 
-func _draw_polyline3d(points: Array) -> void:
+func _draw_polyline3d(points: Array, subtle := false) -> void:
 	var pts := PackedVector2Array()
 	var stride := maxi(1, points.size() / 12)
 	for k in range(0, points.size(), stride):
 		var sp: Variant = project(points[k])
 		if sp == null:
 			if pts.size() > 1:
-				_draw_line_glow(pts)
+				_draw_line_glow(pts, subtle)
 			pts = PackedVector2Array()
 			continue
 		pts.append(sp)
@@ -256,10 +256,15 @@ func _draw_polyline3d(points: Array) -> void:
 	if last != null:
 		pts.append(last)
 	if pts.size() > 1:
-		_draw_line_glow(pts)
+		_draw_line_glow(pts, subtle)
 
 
-func _draw_line_glow(pts: PackedVector2Array) -> void:
+## Rail lines keep the cyan glow; roads are drawn as quiet weathered-grey lines.
+func _draw_line_glow(pts: PackedVector2Array, subtle := false) -> void:
+	if subtle:
+		draw_polyline(pts, Color(0.62, 0.66, 0.7, 0.10), 3.0)
+		draw_polyline(pts, Color(0.68, 0.72, 0.76, 0.42), 1.0)
+		return
 	draw_polyline(pts, Color(Palette.CYAN, 0.16), 4.0)
 	draw_polyline(pts, Color(Palette.CYAN, 0.65), 1.0)
 

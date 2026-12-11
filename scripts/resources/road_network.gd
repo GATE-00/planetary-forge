@@ -299,7 +299,32 @@ static func _heap_pop(h: Array) -> Array:
 	return top
 
 
-# ---- visuals: dark-slate armored road tiles with cyan / amber edge markings -----------------------
+# ---- visuals: weathered asphalt strip, worn-concrete edge band and graded gravel shoulders -------------
+#
+# Cross-section (offset from the centre line, metres): a very low crown (+0.08 m) falls to the asphalt
+# edge, a flat worn-concrete band, then a gravel shoulder that tapers to ground level and fades to zero
+# opacity so the road melts into the terrain. Degree-2 nodes share one mitered ring (smooth bends), road
+# ends get half-disc caps and forks / stray nodes get round junction pads - no poking corners.
+# Gameplay (HALF_WIDTH on-road test, speeds, costs, pathing) does not depend on any of this.
+
+const ASPHALT_COL := Color(0.18, 0.19, 0.21)
+const BAND_COL := Color(0.33, 0.33, 0.32)
+const GRAVEL_COL := Color(0.25, 0.235, 0.205)
+const ROAD_SHADER := preload("res://shaders/road_surface.gdshader")
+const GROUND_BIAS := 0.02
+## [lateral offset, height above terrain, colour, alpha] for the +side half; mirrored for the -side.
+const PROFILE_HALF := [
+	[0.0, 0.080, 0, 1.0], [0.9, 0.074, 0, 1.0], [1.7, 0.056, 0, 1.0], [1.95, 0.050, 1, 1.0],
+	[2.25, 0.040, 1, 1.0], [2.65, 0.014, 2, 0.8], [3.1, 0.0, 2, 0.0],
+]
+const OUTER := 3.1
+const CAP_SEGMENTS := 12
+const SECTIONS := 2              ## ring sections per road edge (keeps the strip glued to rolling terrain)
+const JUNCTION_R := 2.35
+
+var _vt: SurfaceTool
+var _tri_count := 0
+
 
 func _process(dt: float) -> void:
 	_rebuild_cooldown -= dt
@@ -317,13 +342,10 @@ func rebuild_mesh() -> void:
 	_mesh_root = Node3D.new()
 	_mesh_root.name = "RoadMesh"
 	add_child(_mesh_root)
-	var slate := SurfaceTool.new()
-	slate.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var cyan := SurfaceTool.new()
-	cyan.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var amber := SurfaceTool.new()
-	amber.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var quads := [0, 0, 0]
+	_vt = SurfaceTool.new()
+	_vt.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_tri_count = 0
+	var ring_cache := {}             # degree-2 node id -> [ring, side]
 	for i in nodes.size():
 		var a: Vector3 = nodes[i]
 		for j in edges[i]:
@@ -337,47 +359,197 @@ func rebuild_mesh() -> void:
 				continue
 			fwd = fwd.normalized()
 			var side := fwd.cross(up).normalized()
-			var mid := planet.snap_to_surface((a + b) * 0.5)
-			var pts := [a, mid, b]
-			for s in 2:
-				var p0: Vector3 = pts[s] + (pts[s] as Vector3).normalized() * LIFT
-				var p1: Vector3 = pts[s + 1] + (pts[s + 1] as Vector3).normalized() * LIFT
-				var ext := fwd * 0.4
-				_quad(slate, p0 - ext, p1 + ext, side, -HALF_WIDTH, HALF_WIDTH, up)
-				_quad(cyan, p0 + up * 0.02, p1 + up * 0.02, side, -HALF_WIDTH, -HALF_WIDTH + 0.22, up)
-				_quad(cyan, p0 + up * 0.02, p1 + up * 0.02, side, HALF_WIDTH - 0.22, HALF_WIDTH, up)
-				quads[0] += 1
-				if s == 0:
-					_quad(amber, p0 + up * 0.03, p0.lerp(p1, 0.6) + up * 0.03, side, -0.12, 0.12, up)
-	if quads[0] == 0:
+			var elen := a.distance_to(b)
+			var prev_ring := _node_ring(i, j, side, ring_cache)
+			for sct in SECTIONS:
+				var t1 := (sct + 1) / float(SECTIONS)
+				var ring: Array
+				if sct == SECTIONS - 1:
+					ring = _node_ring(j, i, side, ring_cache)
+				else:
+					ring = _make_ring(a.lerp(b, t1).normalized() * planet.radius, side, 1.0)
+				_strip(prev_ring, ring, elen * sct / float(SECTIONS), elen * t1)
+				prev_ring = ring
+	for i in nodes.size():
+		var deg: int = edges[i].size()
+		if deg == 1:
+			_end_cap(i)
+		elif deg != 2:
+			_junction_cap(i)
+	if _tri_count == 0:
 		return
-	_add(slate.commit(), Color(0.16, 0.18, 0.2), 0.0, 0.55)
-	_add(cyan.commit(), Color(0.25, 0.85, 1.0), 1.4, 0.2)
-	_add(amber.commit(), Color(1.0, 0.68, 0.2), 1.6, 0.2)
-
-
-static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, side: Vector3, l: float, r: float, up: Vector3) -> void:
-	var v := [a + side * l, a + side * r, b + side * l, b + side * r]
-	st.set_normal(up)
-	for x in [v[0], v[2], v[1], v[1], v[2], v[3]]:
-		st.add_vertex(x)
-
-
-func _add(mesh: Mesh, color: Color, emission: float, metallic: float) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = ROAD_SHADER
 	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.metallic = metallic
-	mat.roughness = 0.7
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	if emission > 0.0:
-		mat.emission_enabled = true
-		mat.emission = color
-		mat.emission_energy_multiplier = emission
+	mi.mesh = _vt.commit()
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mesh_root.add_child(mi)
+	_vt = null
+
+
+## Unit tangent-plane direction from node `a` toward node index `b_id`.
+func _dir_to(a: Vector3, b_id: int) -> Vector3:
+	var up := a.normalized()
+	var d: Vector3 = nodes[b_id] - a
+	d -= up * d.dot(up)
+	return d.normalized() if d.length_squared() > 1e-8 else Vector3.ZERO
+
+
+## Ring of cross-section points for node `n` as seen from edge (n -> other). Degree-2 nodes use a
+## mitered ring shared by both edges so bends have no gaps or poking corners.
+func _node_ring(n: int, _other: int, edge_side: Vector3, cache: Dictionary) -> Array:
+	var c: Vector3 = nodes[n]
+	if edges[n].size() != 2:
+		return _make_ring(c, edge_side, 1.0)
+	if not cache.has(n):
+		var up := c.normalized()
+		var d0 := _dir_to(c, edges[n][0])
+		var d1 := _dir_to(c, edges[n][1])
+		var tangent := d1 - d0
+		var side := edge_side
+		var miter := 1.0
+		if tangent.length_squared() > 1e-6 and d0 != Vector3.ZERO and d1 != Vector3.ZERO:
+			tangent = tangent.normalized()
+			side = tangent.cross(up).normalized()
+			miter = 1.0 / clampf(absf(tangent.dot(d1)), 0.55, 1.0)
+		cache[n] = [_make_ring(c, side, miter), side]
+	var entry: Array = cache[n]
+	var ring: Array = entry[0]
+	if (entry[1] as Vector3).dot(edge_side) < 0.0:
+		var flipped := ring.duplicate()
+		flipped.reverse()
+		return flipped
+	return ring
+
+
+## Terrain-hugging cross-section points (full profile, ordered along `side`): every point is seated
+## on the real terrain height at its own position, then raised by the low crown profile.
+func _make_ring(c: Vector3, side: Vector3, miter: float) -> Array:
+	var cs := planet.snap_to_surface(c)
+	var ring: Array = []
+	var n := PROFILE_HALF.size()
+	for k in range(n - 1, -1, -1):          # -side half, outermost first
+		ring.append(_profile_point(cs, side, miter, -1.0, PROFILE_HALF[k]))
+	for k in range(1, n):                   # +side half
+		ring.append(_profile_point(cs, side, miter, 1.0, PROFILE_HALF[k]))
+	return ring
+
+
+func _profile_point(cs: Vector3, side: Vector3, miter: float, sgn: float, pr: Array) -> Vector3:
+	var o: float = pr[0]
+	var lateral := cs + side * (sgn * o * miter)
+	var ground := planet.snap_to_surface(lateral) if o > 0.0 else cs
+	var bias := GROUND_BIAS if o < OUTER - 0.01 else 0.0
+	return ground.normalized() * (ground.length() + float(pr[1]) + bias)
+
+
+## Profile attributes for ring index k (0 .. 2*(n-1)).
+func _prof(k: int) -> Array:
+	var n := PROFILE_HALF.size()
+	var half: int = absi(k - (n - 1))
+	var pr: Array = PROFILE_HALF[half]
+	var o: float = pr[0] * (1.0 if k >= n - 1 else -1.0)
+	var col: Color = [ASPHALT_COL, BAND_COL, GRAVEL_COL][int(pr[2])]
+	return [o, col, float(pr[3])]
+
+
+func _vert(p: Vector3, o: float, along: float, col: Color, alpha: float, mark: float) -> void:
+	_vt.set_normal(p.normalized())
+	_vt.set_color(Color(col.r, col.g, col.b, alpha))
+	_vt.set_uv(Vector2(o, along))
+	_vt.set_uv2(Vector2(mark, 0.0))
+	_vt.add_vertex(p)
+
+
+func _strip(r0: Array, r1: Array, along0: float, along1: float) -> void:
+	for k in r0.size() - 1:
+		var p0 := _prof(k)
+		var p1 := _prof(k + 1)
+		var a: Vector3 = r0[k]
+		var b: Vector3 = r0[k + 1]
+		var c: Vector3 = r1[k]
+		var d: Vector3 = r1[k + 1]
+		var mk := 1.0
+		_vert(a, p0[0], along0, p0[1], p0[2], mk)
+		_vert(c, p0[0], along1, p0[1], p0[2], mk)
+		_vert(b, p1[0], along0, p1[1], p1[2], mk)
+		_vert(b, p1[0], along0, p1[1], p1[2], mk)
+		_vert(c, p0[0], along1, p0[1], p0[2], mk)
+		_vert(d, p1[0], along1, p1[1], p1[2], mk)
+		_tri_count += 2
+
+
+## Fan of concentric profile rings around `centre` between angles a0..a1 (about `axis_x`/`axis_z`).
+func _fan(centre: Vector3, up: Vector3, ax: Vector3, az: Vector3, a0: float, a1: float, segs: int, radii: Array, heights: Array, cols: Array, alphas: Array) -> void:
+	var cs := planet.snap_to_surface(centre)
+	var rings: Array = []
+	for s in segs + 1:
+		var ang := lerpf(a0, a1, s / float(segs))
+		var dir := ax * cos(ang) + az * sin(ang)
+		var pts: Array = []
+		for k in radii.size():
+			var q := planet.snap_to_surface(cs + dir * float(radii[k])) if k > 0 else cs
+			var h := q.length()
+			var bias := GROUND_BIAS if float(radii[k]) < OUTER - 0.01 else 0.0
+			pts.append((cs + dir * float(radii[k])).normalized() * (h + float(heights[k]) + bias + 0.004))
+		rings.append(pts)
+	for s in segs:
+		for k in radii.size() - 1:
+			var a: Vector3 = rings[s][k]
+			var b: Vector3 = rings[s][k + 1]
+			var c: Vector3 = rings[s + 1][k]
+			var d: Vector3 = rings[s + 1][k + 1]
+			# orientation so normals face up regardless of fan direction
+			var flip := (b - a).cross(d - a).dot(up) > 0.0
+			var tris := [[a, c, b], [b, c, d]] if flip else [[a, b, c], [b, d, c]]
+			for tr in tris:
+				for v in tr:
+					var kk: int = k + (1 if (v == b or v == d) else 0)
+					_vert(v, float(radii[kk]), 0.0, cols[kk], float(alphas[kk]), 0.0)
+			_tri_count += 2
+
+
+func _half_arrays() -> Array:
+	var radii := []
+	var heights := []
+	var cols := []
+	var alphas := []
+	for pr in PROFILE_HALF:
+		radii.append(float(pr[0]))
+		heights.append(float(pr[1]))
+		cols.append([ASPHALT_COL, BAND_COL, GRAVEL_COL][int(pr[2])])
+		alphas.append(float(pr[3]))
+	return [radii, heights, cols, alphas]
+
+
+## Half-disc cap closing a dead-end road (continues the cross-section profile around the tip).
+func _end_cap(i: int) -> void:
+	var c: Vector3 = nodes[i]
+	var up := c.normalized()
+	var toward := _dir_to(c, edges[i][0])
+	if toward == Vector3.ZERO:
+		_junction_cap(i)
+		return
+	var out := -toward
+	var side := out.cross(up).normalized()
+	var arr := _half_arrays()
+	# sweep from -side, through `out`, to +side
+	_fan(c, up, side * -1.0, out, 0.0, PI, 6, arr[0], arr[1], arr[2], arr[3])
+
+
+## Round asphalt pad where roads fork / a stray node sits: smooth merge, no stacked rectangles.
+func _junction_cap(i: int) -> void:
+	var c: Vector3 = nodes[i]
+	var up := c.normalized()
+	var ref := Vector3.UP if absf(up.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
+	var ax := ref.cross(up).normalized()
+	var az := up.cross(ax).normalized()
+	var radii := [0.0, JUNCTION_R, OUTER]
+	var heights := [0.080, 0.052, 0.0]
+	var cols := [ASPHALT_COL, ASPHALT_COL, GRAVEL_COL]
+	var alphas := [1.0, 1.0, 0.0]
+	_fan(c, up, ax, az, 0.0, TAU, CAP_SEGMENTS, radii, heights, cols, alphas)
 
 
 ## Re-seat every node on new terrain (planet regenerated).

@@ -12,7 +12,8 @@ var _main: Node
 # [file name, camera preset, optional explicit zoom override]
 var _shots := [["base", 3, 0.0], ["forge_titan", 4, 0.0], ["strategic_crt", 5, 760.0], ["terrain_biomes", 6, 0.0], ["orbit", 5, 0.0], ["infantry", 1, 0.0], ["tank", 2, 0.0],
 		["rts_combat", 3, 0.0, "_setup_combat"], ["buildings_closeup", 3, 0.0, "_setup_buildings"], ["industry_closeup", 3, 0.0, "_setup_industry"],
-		["construction_wireframe", 3, 0.0, "_setup_construction"], ["playable_hud", 3, 0.0, "_setup_playable_hud"], ["roads_and_trains", 3, 0.0, "_setup_roads_and_trains"]]
+		["construction_wireframe", 3, 0.0, "_setup_construction"], ["playable_hud", 3, 0.0, "_setup_playable_hud"], ["roads_and_trains", 3, 0.0, "_setup_roads_and_trains"],
+		["terrain_roads_closeup", 3, 0.0, "_setup_terrain_roads_closeup"]]
 var _idx := 0
 var _out := "/tmp/shots"
 
@@ -201,3 +202,19 @@ func _setup_roads_and_trains() -> void:
 	var mid: Vector3 = (tr.position.normalized() * 2.0 + st.position.normalized()).normalized()
 	m.camera.focus_on((mid + m.P(-8, -12).normalized() * 0.5).normalized(), 62.0, 2.0)
 	m.camera.pitch = 0.62
+
+
+## Low, close view of a bend + fork in the road beside ore outcrops: shows terrain detail, ore veins, road shoulders.
+func _setup_terrain_roads_closeup() -> void:
+	var m := _main
+	m.roads.lay_road(m.P(-40, -12), m.P(-12, -14))
+	m.roads.lay_road(m.P(-12, -14), m.P(8, -28))
+	m.roads.lay_road(m.P(-12, -14), m.P(-4, 4))
+	m.roads.lay_road(m.P(8, -28), m.P(36, -30))
+	m.roads.rebuild_mesh()
+	var dep: ResourceNode = m.manager.resource_nodes[0]
+	m.roads.lay_road(dep.position + dep.basis.x * 9.0 + dep.basis.z * 6.0, m.P(-12, -14))
+	m.roads.rebuild_mesh()
+	var c: Vector3 = (m.P(-12, -14).normalized() * 0.35 + dep.position.normalized() * 0.65).normalized()
+	m.camera.focus_on(c, 30.0, 1.0)
+	m.camera.pitch = 0.5

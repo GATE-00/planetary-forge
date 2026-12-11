@@ -72,6 +72,7 @@ func _run_all() -> void:
 	test_stances_and_assist()
 	test_physical_logistics()
 	test_roads_rails_and_metal_supply()
+	test_natural_terrain_ore_and_roads()
 	test_playable_hud()
 	test_game_boot_and_start_menu()
 	test_launch_through_loading_screen()
@@ -2836,3 +2837,94 @@ func test_roads_rails_and_metal_supply() -> void:
 		m.manager.step(0.1)
 	check(m.roads.node_count() > r0, "starter trucks pave roads in the live scene (%d nodes)" % m.roads.node_count())
 	m.queue_free()
+
+
+# ---- natural terrain shader, ore outcrops, weathered low-profile roads ----------------------------------
+
+func test_natural_terrain_ore_and_roads() -> void:
+	print("[natural terrain shader, ore outcrops, weathered roads]")
+	var planet := Planet.new()
+	planet.mesh_resolution = 64
+	planet.planet_seed = 777
+	root.add_child(planet)
+	var sh := FileAccess.get_file_as_string("res://shaders/planet_surface.gdshader")
+	check(sh.contains("uniform float grid_opacity") and sh.contains("= 0.0;") and not sh.contains("plate_color") and not sh.contains("seam_color"),
+			"terrain shader: no permanent grid / neon seam plating (grid_opacity defaults to 0)")
+	check(sh.contains("fbm3(opos * 0.0065)") and sh.contains("fbm3(opos * 0.075)") and sh.contains("vnoise(opos * 4.3)"), "terrain shader: macro / mid / micro noise octave groups")
+	check(sh.contains("slope") and sh.contains("snow_line") and sh.contains("band2"), "terrain shader: slope rock strata + altitude snow")
+	check(sh.contains("NORMAL = normalize(") and sh.contains("relief("), "terrain shader: procedural normal perturbation from noise gradient")
+	check(sh.contains("ROUGHNESS") and sh.contains("0.35") and sh.contains("0.15"), "terrain shader: roughness variation (wet sand / water)")
+	var mat := planet.surface.material_override as ShaderMaterial
+	check(mat != null and is_zero_approx(float(mat.get_shader_parameter("grid_opacity"))), "terrain material starts with grid_opacity 0")
+	var arrays := planet.surface.mesh.surface_get_arrays(0)
+	check((arrays[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).size() == (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size(), "terrain mesh carries UV2 (temperature, moisture) for smooth biome blending")
+	planet.set_placement_grid(true)
+	for i in 100:
+		planet._process(0.1)
+	var on := float(mat.get_shader_parameter("grid_opacity"))
+	planet.set_placement_grid(false)
+	for i in 100:
+		planet._process(0.1)
+	check(near(on, Planet.GRID_PLACEMENT_OPACITY, 0.001) and on <= 0.15 and is_zero_approx(float(mat.get_shader_parameter("grid_opacity"))), "placement mode fades the faint grid in to %.2f and back out to 0" % on)
+	# --- ore outcrops ---
+	var origin := planet.find_start_site(Vector3(0, 0.3, 1.0))
+	var kinds := [ResourceNode.NodeKind.METAL_DEPOSIT, ResourceNode.NodeKind.ENERGY_VENT]
+	var outcrops_ok := true
+	var no_primitive_blocks := true
+	var max_h := 0.0
+	var max_r := 0.0
+	for k in kinds:
+		var node := ResourceNode.create(planet, k, planet.point_from_offset(origin, 40.0 * (1 + kinds.find(k)), 30), 1.0)
+		root.add_child(node)
+		var mi := node.get_node_or_null("Outcrop") as MeshInstance3D
+		outcrops_ok = outcrops_ok and mi != null and mi.mesh.get_surface_count() == 2 and mi.mesh.get_faces().size() > 300
+		for c in node.get_children():
+			if c is MeshInstance3D and (c.mesh is BoxMesh or c.mesh is CylinderMesh):
+				no_primitive_blocks = false
+		if mi != null:
+			for v in mi.mesh.get_faces():
+				max_h = maxf(max_h, v.y)
+				max_r = maxf(max_r, Vector2(v.x, v.z).length())
+		node.free()
+	check(outcrops_ok and no_primitive_blocks, "ore deposits / vents are faceted rock outcrops (no flat boxes or cones)")
+	check(max_h < 3.2 and max_r < 5.0, "outcrops stay low and compact (%.1f m tall, %.1f m wide)" % [max_h, max_r])
+	var vein_mat: StandardMaterial3D = null
+	var probe := ResourceNode.create(planet, ResourceNode.NodeKind.METAL_DEPOSIT, planet.point_from_offset(origin, 60, 20), 1.0)
+	root.add_child(probe)
+	vein_mat = (probe.get_node("Outcrop") as MeshInstance3D).mesh.surface_get_material(1) as StandardMaterial3D
+	check(vein_mat != null and vein_mat.emission_energy_multiplier <= 0.25 and vein_mat.metallic > 0.5, "ore veins: metallic with only a restrained glint (%.2f)" % vein_mat.emission_energy_multiplier)
+	probe.free()
+	# --- weathered roads ---
+	var rn := RoadNetwork.new()
+	root.add_child(rn)
+	rn.setup(planet, null)
+	check(RoadNetwork.ROAD_SPEED_MULTIPLIER == 2.5 and RoadNetwork.ROAD_ENERGY_COST == 4.0 and RoadNetwork.HALF_WIDTH == 2.6, "road gameplay constants unchanged (2.5x, 4 energy, 2.6 m)")
+	var e0 := origin
+	rn.lay_road(planet.point_from_offset(e0, -40, 0), planet.point_from_offset(e0, 0, 0))
+	rn.lay_road(planet.point_from_offset(e0, 0, 0), planet.point_from_offset(e0, 25, 25))        # bend
+	rn.lay_road(planet.point_from_offset(e0, 0, 0), planet.point_from_offset(e0, 25, -25))       # fork
+	rn.rebuild_mesh()
+	var rmi := rn._mesh_root.get_child(0) as MeshInstance3D
+	var rmat := rmi.material_override as ShaderMaterial
+	var rsh := FileAccess.get_file_as_string("res://shaders/road_surface.gdshader")
+	check(rmat != null and rmat.shader.resource_path.ends_with("road_surface.gdshader") and not rsh.contains("EMISSION"), "road surface is a matte shader with zero emissive glow")
+	var ra := rmi.mesh.surface_get_arrays(0)
+	var rv: PackedVector3Array = ra[Mesh.ARRAY_VERTEX]
+	var rc: PackedColorArray = ra[Mesh.ARRAY_COLOR]
+	var muted := true
+	var low := true
+	var feather := false
+	var worst := 0.0
+	for i in rv.size():
+		var c := rc[i]
+		muted = muted and maxf(c.r, maxf(c.g, c.b)) < 0.4 and (maxf(c.r, maxf(c.g, c.b)) - minf(c.r, minf(c.g, c.b))) < 0.1
+		var above := rv[i].length() - planet.get_elevation_at(rv[i])
+		worst = maxf(worst, above)
+		low = low and above > -0.02 and above < 0.12
+		feather = feather or c.a < 0.01
+	check(rv.size() > 300 and muted, "road palette is muted slate / concrete / gravel (no neon cyan or yellow) over %d verts" % rv.size())
+	check(low, "road hugs the terrain: crown <= %.2f m, shoulders taper to ground" % worst)
+	check(feather, "road shoulders fade to zero opacity so edges blend into the ground")
+	check(rn.segment_count() >= 8 and rn.is_on_road(planet.point_from_offset(e0, -20, 0)) and not rn.is_on_road(planet.point_from_offset(e0, -20, 12)), "road gameplay (on-road test) unaffected by the new visuals")
+	rn.free()
+	planet.free()

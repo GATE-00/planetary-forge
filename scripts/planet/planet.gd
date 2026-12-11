@@ -25,6 +25,10 @@ const TERRAIN_SPEED := [1.0, 1.0, 1.0, 0.8, 0.75, 0.6]
 static var _cache := {}
 
 var _mesh_built := false
+## Faint build grid: 0 normally, fades in to GRID_PLACEMENT_OPACITY while a building is being placed.
+const GRID_PLACEMENT_OPACITY := 0.15
+var grid_opacity := 0.0
+var _grid_wanted := false
 ## Truck-built RoadNetwork / Ironclad RailNetwork living on this planet (set by main / tests).
 var road_network: RoadNetwork = null
 var rail_network: RailNetwork = null
@@ -112,6 +116,7 @@ static func _generate(gen: PlanetGenerator, res: int) -> Dictionary:
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
 	var idx := PackedInt32Array()
 	for face in 6:
 		var r: Dictionary = results[face]
@@ -121,6 +126,7 @@ static func _generate(gen: PlanetGenerator, res: int) -> Dictionary:
 		norms.append_array(r.norms)
 		cols.append_array(r.cols)
 		uvs.append_array(r.uvs)
+		uv2s.append_array(r.uv2s)
 		for i in r.idx.size():
 			idx.append(r.idx[i] + base)
 	var arrays := []
@@ -129,6 +135,7 @@ static func _generate(gen: PlanetGenerator, res: int) -> Dictionary:
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -156,6 +163,8 @@ static func _generate_face(gen: PlanetGenerator, face: int, res: int) -> Diction
 	cols.resize(n * n)
 	var uvs := PackedVector2Array()
 	uvs.resize(n * n)
+	var uv2s := PackedVector2Array()
+	uv2s.resize(n * n)
 	for py in pn:
 		for px in pn:
 			var x := px - 1
@@ -173,6 +182,7 @@ static func _generate_face(gen: PlanetGenerator, face: int, res: int) -> Diction
 				var col := gen.surface_color(dir, s, cl, ter, PlanetGenerator.classify_biome(ter, s, cl))
 				cols[i] = col[0]
 				uvs[i] = col[1]
+				uv2s[i] = col[2]
 	var verts := PackedVector3Array()
 	verts.resize(n * n)
 	var norms := PackedVector3Array()
@@ -197,7 +207,7 @@ static func _generate_face(gen: PlanetGenerator, face: int, res: int) -> Diction
 			var i3 := i2 + 1
 			_add_tri(idx, verts, i0, i1, i2)
 			_add_tri(idx, verts, i1, i3, i2)
-	return {"heights": heights, "verts": verts, "norms": norms, "cols": cols, "uvs": uvs, "idx": idx}
+	return {"heights": heights, "verts": verts, "norms": norms, "cols": cols, "uvs": uvs, "uv2s": uv2s, "idx": idx}
 
 
 static func _add_tri(idx: PackedInt32Array, verts: PackedVector3Array, a: int, b: int, c: int) -> void:
@@ -229,6 +239,7 @@ func build_mesh() -> void:
 	mat.set_shader_parameter("radius", radius)
 	mat.set_shader_parameter("use_vertex_color", terrain_enabled)
 	mat.set_shader_parameter("storm_world", preset == PlanetGenerator.Preset.STORM)
+	mat.set_shader_parameter("grid_opacity", grid_opacity)
 	surface = MeshInstance3D.new()
 	surface.name = "Surface"
 	surface.mesh = mesh
@@ -286,6 +297,19 @@ func _build_atmosphere() -> void:
 	mat.set_shader_parameter("sun_dir_world", SUN_DIRECTION.normalized())
 	atmosphere.material_override = mat
 	add_child(atmosphere)
+
+
+## Ask for the faint placement grid (on while placing a building / rail, off otherwise).
+func set_placement_grid(on: bool) -> void:
+	_grid_wanted = on
+
+
+func _process(dt: float) -> void:
+	var target := GRID_PLACEMENT_OPACITY if _grid_wanted else 0.0
+	if not is_equal_approx(grid_opacity, target):
+		grid_opacity = move_toward(grid_opacity, target, dt * 0.45)
+		if surface != null and surface.material_override is ShaderMaterial:
+			(surface.material_override as ShaderMaterial).set_shader_parameter("grid_opacity", grid_opacity)
 
 
 # ---- terrain queries -----------------------------------------------------------------------------

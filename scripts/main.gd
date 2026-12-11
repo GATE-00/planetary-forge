@@ -951,6 +951,8 @@ func _process(delta: float) -> void:
 	if not world_ready:
 		_update_backdrop(delta)
 		return
+	if planet != null:
+		planet.set_placement_grid(placing_type >= 0 or rail_mode)
 	var friendly_units := manager.hostiles_of(1)
 	var hostile_units := manager.hostiles_of(0)
 	for u in mobile_units.duplicate():

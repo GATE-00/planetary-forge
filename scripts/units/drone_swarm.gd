@@ -43,7 +43,16 @@ func _build_mesh() -> void:
 	_mm.instance_count = count
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = _mm
-	mmi.material_override = UnitBase.make_material(Palette.AMBER, 0.35)
+	# Dark gunmetal airframes with a faint amber running glow (no bright floating bricks).
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.16, 0.18, 0.21)
+	dm.metallic = 0.6
+	dm.roughness = 0.5
+	dm.emission_enabled = true
+	dm.emission = Color(0.9, 0.55, 0.15)
+	dm.emission_energy_multiplier = 0.12
+	mmi.material_override = dm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
 	_commit()
 

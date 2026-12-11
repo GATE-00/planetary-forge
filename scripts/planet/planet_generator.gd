@@ -271,15 +271,16 @@ func height_at(dir: Vector3) -> float:
 # ---- surface colour ------------------------------------------------------------------------------
 
 const BIOME_COLORS := {
-	BiomeType.OCEAN: Color(0.03, 0.10, 0.15), BiomeType.FROZEN_SEA: Color(0.62, 0.70, 0.78),
-	BiomeType.GRASSLAND: Color(0.21, 0.27, 0.14), BiomeType.TEMPERATE_FOREST: Color(0.13, 0.19, 0.10),
-	BiomeType.RAINFOREST: Color(0.08, 0.15, 0.08), BiomeType.DESERT: Color(0.60, 0.46, 0.29),
-	BiomeType.MESA: Color(0.50, 0.27, 0.16), BiomeType.TUNDRA: Color(0.40, 0.42, 0.38),
-	BiomeType.SNOWFIELD: Color(0.80, 0.84, 0.89), BiomeType.ALPINE: Color(0.27, 0.26, 0.25),
+	BiomeType.OCEAN: Color(0.03, 0.10, 0.15), BiomeType.FROZEN_SEA: Color(0.60, 0.71, 0.82),
+	BiomeType.GRASSLAND: Color(0.25, 0.31, 0.13), BiomeType.TEMPERATE_FOREST: Color(0.15, 0.22, 0.09),
+	BiomeType.RAINFOREST: Color(0.07, 0.18, 0.08), BiomeType.DESERT: Color(0.64, 0.50, 0.30),
+	BiomeType.MESA: Color(0.52, 0.28, 0.16), BiomeType.TUNDRA: Color(0.36, 0.40, 0.38),
+	BiomeType.SNOWFIELD: Color(0.80, 0.85, 0.92), BiomeType.ALPINE: Color(0.28, 0.27, 0.26),
 }
 
 
-## Vertex colour (rgb = albedo, a = water depth 0..1) and UV (x = snow/rock, y = plate mask).
+## Vertex colour (rgb = albedo, a = water depth 0..1), UV (x = snow, y = start-plateau mask) and
+## UV2 (x = temperature, y = moisture; continuous so the terrain shader can blend biomes smoothly).
 func surface_color(dir: Vector3, s: PackedFloat32Array, cl: Vector2, terrain: int, biome: int) -> Array:
 	var h := s[0]
 	var col: Color = BIOME_COLORS[biome]
@@ -302,7 +303,7 @@ func surface_color(dir: Vector3, s: PackedFloat32Array, cl: Vector2, terrain: in
 			snow = smoothstep(0.42, 0.22, cl.x - s[1] * 0.25) * smoothstep(0.3, 0.7, s[1])
 			col = col.lerp(Color(0.86, 0.89, 0.93), snow)
 		if h < 2.2 and s[4] < 0.3 and biome != BiomeType.SNOWFIELD and biome != BiomeType.TUNDRA:
-			col = col.lerp(Color(0.55, 0.49, 0.36), 0.75 * (1.0 - h / 2.2))   # beaches
+			col = col.lerp(Color(0.62, 0.55, 0.40), 0.75 * (1.0 - h / 2.2))   # beaches
 		if biome == BiomeType.SNOWFIELD:
 			snow = maxf(snow, 0.8)
-	return [Color(col.r, col.g, col.b, water), Vector2(snow, s[2])]
+	return [Color(col.r, col.g, col.b, water), Vector2(snow, s[2]), Vector2(clampf(cl.x, 0.0, 1.0), clampf(cl.y, 0.0, 1.0))]
