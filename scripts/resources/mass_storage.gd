@@ -35,8 +35,11 @@ func accept(kind: int, amount: float) -> float:
 
 
 func _ready() -> void:
-	add_box(Vector3(6, 5, 6), Vector3(0, 2.5, 0), Color(0.4, 0.45, 0.5))
-	add_box(Vector3(6.4, 0.6, 6.4), Vector3(0, 5.3, 0), Color(0.2, 0.7, 0.8), null, 0.5)
+	add_box(Vector3(6, 5, 6), Vector3(0, 2.5, 0), Palette.GUNMETAL)
+	add_box(Vector3(6.4, 0.5, 6.4), Vector3(0, 5.2, 0), Palette.OBSIDIAN)
+	add_box(Vector3(5.2, 0.5, 5.2), Vector3(0, 5.6, 0), Palette.CYAN, null, 3.5)
+	for sx in [-1.0, 1.0]:
+		add_box(Vector3(0.4, 3.6, 0.8), Vector3(sx * 3.05, 2.6, 0), Palette.CYAN, null, 2.5)
 
 
 func info_lines() -> Array[String]:

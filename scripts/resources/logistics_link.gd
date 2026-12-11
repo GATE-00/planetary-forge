@@ -118,7 +118,7 @@ func _ready() -> void:
 
 
 func _process(_dt: float) -> void:
-	if _mm == null:
+	if _mm == null or not visible:
 		return
 	var n := progress.size()
 	_mm.visible_instance_count = n

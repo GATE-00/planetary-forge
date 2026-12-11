@@ -25,15 +25,20 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	var col := Color(0.35, 0.4, 0.3) if team == 0 else Color(0.55, 0.2, 0.18)
-	add_box(Vector3(3.4, 1.1, LENGTH), Vector3(0, 0.9, 0), col)
-	add_box(Vector3(0.7, 0.9, LENGTH + 0.4), Vector3(-1.8, 0.55, 0), Color(0.12, 0.12, 0.12))
-	add_box(Vector3(0.7, 0.9, LENGTH + 0.4), Vector3(1.8, 0.55, 0), Color(0.12, 0.12, 0.12))
+	var accent := Palette.CYAN if team == 0 else Palette.AMBER
+	var hull := Palette.OLIVE_STEEL if team == 0 else Palette.GUNMETAL
+	add_box(Vector3(3.4, 1.1, LENGTH), Vector3(0, 0.9, 0), hull)
+	add_box(Vector3(3.0, 0.3, LENGTH - 0.6), Vector3(0, 1.55, 0), Palette.OBSIDIAN)
+	add_box(Vector3(0.7, 0.9, LENGTH + 0.4), Vector3(-1.8, 0.55, 0), Palette.OBSIDIAN)
+	add_box(Vector3(0.7, 0.9, LENGTH + 0.4), Vector3(1.8, 0.55, 0), Palette.OBSIDIAN)
+	add_box(Vector3(0.1, 0.12, LENGTH - 1.0), Vector3(-1.72, 1.1, 0), accent, null, 3.0)
+	add_box(Vector3(0.1, 0.12, LENGTH - 1.0), Vector3(1.72, 1.1, 0), accent, null, 3.0)
 	turret = Node3D.new()
-	turret.position = Vector3(0, 1.45, 0.3)
+	turret.position = Vector3(0, 1.7, 0.3)
 	add_child(turret)
-	add_box(Vector3(2.2, 0.9, 2.6), Vector3(0, 0.45, 0), col.lightened(0.1), turret)
-	barrel = add_cylinder(0.14, 0.14, 4.0, Vector3(0, 0.55, -2.8), Color(0.2, 0.2, 0.2), turret)
+	add_box(Vector3(2.2, 0.9, 2.6), Vector3(0, 0.45, 0), Palette.GUNMETAL, turret)
+	add_box(Vector3(1.0, 0.12, 0.12), Vector3(0, 0.95, -0.9), accent, turret, 4.0)
+	barrel = add_cylinder(0.14, 0.14, 4.0, Vector3(0, 0.55, -2.8), Palette.OBSIDIAN, turret)
 	barrel.rotation.x = PI / 2.0
 
 

@@ -25,6 +25,10 @@ var link_source: BuildingBase = null
 var showcase := {}                     ## name -> Node (infantry, tank, titan, factory ...)
 var mobile_units: Array[UnitBase] = []
 var _marker: MeshInstance3D
+var placing_unit := ""                 ## "tank" / "infantry" / "titan" while placing a unit
+var strategic_mode := false
+var overlay: StrategicOverlay
+var crt_rect: ColorRect
 
 
 func _ready() -> void:
@@ -64,6 +68,8 @@ func _ready() -> void:
 	swarm.name = "DroneSwarm"
 	add_child(swarm)
 	swarm.setup(planet, manager.scheduler, 1024, base_dir)
+	_build_strategic_layers()
+	camera.strategic_mode_changed.connect(_on_strategic_changed)
 	hud = Hud.new()
 	hud.name = "HUD"
 	add_child(hud)
@@ -71,23 +77,91 @@ func _ready() -> void:
 
 
 func _build_environment() -> void:
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = preload("res://shaders/starfield_sky.gdshader")
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.02, 0.03, 0.06)
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.6, 0.7)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.42, 0.5, 0.65)   # cool fill against the warm sun
+	env.ambient_light_energy = 0.5
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.glow_enabled = true
+	env.glow_intensity = 0.9
+	env.glow_bloom = 0.15
+	env.glow_hdr_threshold = 0.9
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	# Warm golden-hour sun.
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, -35, 0)
-	sun.light_energy = 1.1
+	sun.light_color = Color("ffc98a")
+	sun.light_energy = 1.7
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 500.0
 	add_child(sun)
+	sun.look_at_from_position(Planet.SUN_DIRECTION.normalized() * 400.0, Vector3.ZERO)
 
 
 func P(east: float, north: float, origin := Vector3.ZERO) -> Vector3:
 	return planet.point_from_offset(base_dir if origin == Vector3.ZERO else origin, east, north)
+
+
+# ---- Strategic CRT zoom mode ------------------------------------------------------------
+
+func _build_strategic_layers() -> void:
+	var ol := CanvasLayer.new()
+	ol.name = "StrategicLayer"
+	ol.layer = 2
+	add_child(ol)
+	overlay = StrategicOverlay.new()
+	overlay.name = "StrategicOverlay"
+	ol.add_child(overlay)
+	overlay.setup(self)
+	var cl := CanvasLayer.new()
+	cl.name = "CrtLayer"
+	cl.layer = 5
+	add_child(cl)
+	crt_rect = ColorRect.new()
+	crt_rect.name = "CrtRect"
+	cl.add_child(crt_rect)
+	crt_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	crt_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/crt_strategic.gdshader")
+	crt_rect.material = mat
+	crt_rect.visible = false
+
+
+func _on_strategic_changed(on: bool) -> void:
+	strategic_mode = on
+	for u in get_tree().get_nodes_in_group("units"):
+		if u is UnitBase:
+			u.set_strategic(on)
+	for l in manager.links:
+		if is_instance_valid(l):
+			l.visible = not on
+	for n in manager.resource_nodes:
+		if is_instance_valid(n):
+			n.visible = not on
+	adjacency.visible = not on
+	if swarm != null:
+		swarm.visible = not on
+	if planet.atmosphere != null:
+		planet.atmosphere.visible = not on
+	overlay.visible = on
+	crt_rect.visible = on
+
+
+func _apply_strategic(n: Node) -> void:
+	if not strategic_mode:
+		return
+	if n is UnitBase:
+		n.set_strategic(true)
+	elif n is Node3D:
+		n.visible = false
 
 
 # ---- world population --------------------------------------------------------------
@@ -175,6 +249,7 @@ func create_building(t: int, pos: Vector3) -> BuildingBase:
 		b.unit_built.connect(_on_unit_built)
 	adjacency.register(b)
 	_assign_id(b)
+	_apply_strategic(b)
 	return b
 
 
@@ -183,6 +258,7 @@ func create_link(a: BuildingBase, b: BuildingBase, kind := -1) -> LogisticsLink:
 	structures.add_child(l)
 	manager.register_link(l)
 	_assign_id(l)
+	_apply_strategic(l)
 	return l
 
 
@@ -192,6 +268,7 @@ func _register_unit(u: UnitBase) -> void:
 	u.died.connect(_on_unit_died)
 	mobile_units.append(u)
 	_assign_id(u)
+	_apply_strategic(u)
 
 
 func _on_unit_died(unit: UnitBase) -> void:
@@ -262,6 +339,11 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 				e.take_damage(1.0e9, true)
 		"skirmish":
 			spawn_skirmish_targets()
+		"spawn":
+			match str(cmd.get("unit", "")):
+				"tank": spawn_tank(cmd.pos, 0)
+				"infantry": spawn_infantry(cmd.pos, 0)
+				"titan": spawn_titan(cmd.pos)
 
 
 # ---- per-frame ---------------------------------------------------------------------
@@ -281,7 +363,7 @@ func _update_marker() -> void:
 			r = maxf(r, selected.footprint_radius + 1.0)
 		if selected is MountainExperimental:
 			r = 60.0
-		_marker.visible = true
+		_marker.visible = not strategic_mode
 		_marker.global_transform = Transform3D(selected.global_transform.basis.orthonormalized().scaled(Vector3(r, r, r)), selected.global_position + selected.global_transform.basis.y * 0.3)
 	else:
 		_marker.visible = false
@@ -320,17 +402,25 @@ func _unhandled_input(event: InputEvent) -> void:
 func focus_preset(n: int) -> void:
 	var dir := base_dir
 	var zoom := 160.0
+	var height := 0.0
 	match n:
 		1: dir = showcase["infantry"].position.normalized(); zoom = 14.0
 		2: dir = showcase["tank"].position.normalized(); zoom = 26.0
 		3: dir = P(-30, 0).normalized(); zoom = 130.0
-		4: dir = showcase["titan"].position.normalized(); zoom = 280.0
+		4:
+			dir = showcase["titan"].position.normalized()
+			zoom = 205.0
+			height = 55.0
+			camera.pitch = 0.3
 		5: dir = base_dir; zoom = OrbitalCamera.MAX_ZOOM
-	camera.focus_on(dir, zoom)
+	if n != 4:
+		camera.pitch = 0.7
+	camera.focus_on(dir, zoom, height)
 
 
 func cancel_tools() -> void:
 	placing_type = -1
+	placing_unit = ""
 	link_mode = false
 	link_source = null
 
@@ -338,6 +428,11 @@ func cancel_tools() -> void:
 func begin_placing(t: int) -> void:
 	cancel_tools()
 	placing_type = t
+
+
+func begin_placing_unit(id: String) -> void:
+	cancel_tools()
+	placing_unit = id
 
 
 func begin_link_mode() -> void:
@@ -381,6 +476,11 @@ func pick_entity(screen: Vector2) -> Node:
 
 
 func _on_left_click(screen: Vector2, ctrl: bool) -> void:
+	if placing_unit != "":
+		var uhit: Variant = ground_point(screen)
+		if uhit != null:
+			request_command({"type": "spawn", "unit": placing_unit, "pos": uhit})
+		return
 	if placing_type >= 0:
 		var hit: Variant = ground_point(screen)
 		if hit != null:

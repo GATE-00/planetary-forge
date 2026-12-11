@@ -9,6 +9,7 @@ const SPACING := 2.4
 
 var soldier_offsets: Array[Vector3] = []
 var _mm: MultiMesh
+var _visor_mm: MultiMesh
 var _t := 0.0
 
 
@@ -41,12 +42,25 @@ func _ready() -> void:
 	_mm.instance_count = SOLDIER_COUNT
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = _mm
-	mmi.material_override = make_material(Color(0.25, 0.45, 0.3))
+	mmi.material_override = make_material(Palette.OLIVE_STEEL)
+	var visor := MultiMesh.new()
+	visor.transform_format = MultiMesh.TRANSFORM_3D
+	var vm := BoxMesh.new()
+	vm.size = Vector3(0.36, 0.08, 0.1)
+	visor.mesh = vm
+	visor.instance_count = SOLDIER_COUNT
+	_visor_mm = visor
+	var vmi := MultiMeshInstance3D.new()
+	vmi.multimesh = visor
+	vmi.material_override = make_material(Palette.CYAN if team == 0 else Palette.AMBER, 4.0)
+	add_child(vmi)
 	add_child(mmi)
 	_update_soldiers()
 
 
 func _process(delta: float) -> void:
+	if not visible:
+		return   # cosmetic bob skipped in Strategic CRT mode
 	_t += delta
 	_update_soldiers()
 
@@ -58,6 +72,7 @@ func _update_soldiers() -> void:
 		var o := soldier_offsets[i]
 		var bob := 0.06 * sin(_t * 5.0 + i) if move_target != null else 0.0
 		_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, o + Vector3(0, SOLDIER_HEIGHT * 0.5 + bob, 0)))
+		_visor_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, o + Vector3(0, SOLDIER_HEIGHT * 0.88 + bob, -0.28)))
 
 
 func info_lines() -> Array[String]:

@@ -6,6 +6,14 @@ extends Camera3D
 const MIN_ZOOM := 5.0
 const MAX_ZOOM := 450.0
 
+## Emitted when the camera crosses `strategic_zoom_threshold` (Strategic CRT mode on/off).
+signal strategic_mode_changed(enabled: bool)
+
+## Camera altitude (meters above the focus point) beyond which Strategic CRT mode engages.
+@export var strategic_zoom_threshold := 220.0
+## Hysteresis so the mode does not flicker right at the threshold.
+const STRATEGIC_HYSTERESIS := 0.96
+var strategic_mode := false
 var planet: Planet
 var focus_dir := Vector3(0, 0, 1)       ## unit vector from planet centre to focus point
 var zoom := 120.0
@@ -13,6 +21,8 @@ var yaw := 0.6
 var pitch := 0.7
 var _target_dir := Vector3(0, 0, 1)
 var _target_zoom := 120.0
+var look_height := 0.0           ## raise the look-at point (to frame tall experimentals)
+var _target_height := 0.0
 var enable_input := true
 
 
@@ -28,7 +38,19 @@ func setup(p: Planet, start_dir: Vector3, start_zoom: float) -> void:
 	_apply()
 
 
-func focus_on(dir: Vector3, new_zoom: float) -> void:
+func _check_strategic() -> void:
+	var want := strategic_mode
+	if not strategic_mode and zoom > strategic_zoom_threshold:
+		want = true
+	elif strategic_mode and zoom < strategic_zoom_threshold * STRATEGIC_HYSTERESIS:
+		want = false
+	if want != strategic_mode:
+		strategic_mode = want
+		strategic_mode_changed.emit(want)
+
+
+func focus_on(dir: Vector3, new_zoom: float, height := 0.0) -> void:
+	_target_height = height
 	_target_dir = dir.normalized()
 	_target_zoom = clampf(new_zoom, MIN_ZOOM, MAX_ZOOM)
 
@@ -65,6 +87,7 @@ func _process(delta: float) -> void:
 	var k := 1.0 - exp(-8.0 * delta)
 	focus_dir = focus_dir.slerp(_target_dir, k).normalized()
 	zoom = lerpf(zoom, _target_zoom, k)
+	look_height = lerpf(look_height, _target_height, k)
 	_apply()
 
 
@@ -83,9 +106,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Position the camera for the current focus/zoom (also usable directly in tests).
 func _apply() -> void:
+	_check_strategic()
 	if planet == null or not is_inside_tree():
 		return
-	var surface_pt := focus_dir * planet.radius
+	var surface_pt := focus_dir * (planet.radius + look_height)
 	# At far zoom blend the look-at point toward the planet centre so the whole globe frames.
 	var blend := smoothstep(120.0, 450.0, zoom)
 	var look_pt := surface_pt.lerp(Vector3.ZERO, blend * 0.9)

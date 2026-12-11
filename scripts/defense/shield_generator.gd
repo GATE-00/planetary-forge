@@ -45,16 +45,16 @@ func absorb(amount: float) -> float:
 
 func sim_tick(dt: float) -> void:
 	shield_hp = minf(MAX_SHIELD, shield_hp + recharge_rate() * dt)
-	if dome != null:
+	if dome != null and visible:
 		dome.visible = shield_hp > 1.0
-		var a := 0.06 + 0.12 * (shield_hp / MAX_SHIELD)
-		(dome.material_override as StandardMaterial3D).albedo_color.a = a
+		(dome.material_override as ShaderMaterial).set_shader_parameter("strength", 0.35 + 0.65 * (shield_hp / MAX_SHIELD))
 
 
 func _ready() -> void:
-	add_cylinder(2.0, 3.5, 4.0, Vector3(0, 2, 0), Color(0.25, 0.3, 0.4))
-	add_sphere(1.6, Vector3(0, 5.5, 0), Color(0.4, 0.8, 1.0), null, 3.0)
-	dome = add_sphere(DOME_RADIUS, Vector3(0, 0, 0), Color(0.35, 0.75, 1.0), null, 0.5, 0.15)
+	add_cylinder(2.0, 3.8, 4.0, Vector3(0, 2, 0), Palette.OBSIDIAN)
+	add_torus(2.4, 3.0, Vector3(0, 4.2, 0), Palette.CYAN, null, 4.0)
+	add_sphere(1.6, Vector3(0, 6.0, 0), Palette.CYAN, null, 6.0)
+	dome = add_shield_dome(DOME_RADIUS, Vector3(0, 0, 0))
 
 
 func info_lines() -> Array[String]:

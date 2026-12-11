@@ -37,6 +37,7 @@ func _process(_delta: float) -> bool:
 	test_network_and_browser()
 	test_camera()
 	test_main_scene()
+	test_strategic_crt()
 	print("\nRESULT: %d passed, %d failed (Godot %s)" % [passed, failed, Engine.get_version_info().string])
 	for c in root.get_children():
 		c.free()
@@ -415,5 +416,62 @@ func test_main_scene() -> void:
 	m.hud._refresh()
 	m.focus_preset(5)
 	m.focus_preset(1)
-	check(m.hud.resource_label.text != "", "HUD populated")
+	check(m.hud.econ_label.text != "" and m.hud.tab_buttons.size() == 4, "HUD populated with BASIC/ADVANCED/LOGISTICS/EXPERIMENTALS tabs")
+	m.selected = m.showcase["extractor"]
+	m.hud._refresh()
+	check(m.hud.card_text.text.contains("ADJACENCY") and m.hud.hp_bar.visible, "selection card shows adjacency bonuses + health")
+	m.hud._select_tab("EXPERIMENTALS")
+	check(m.hud.active_tab == "EXPERIMENTALS", "build tabs switch")
+	m.queue_free()
+
+
+func test_strategic_crt() -> void:
+	print("[strategic CRT zoom mode]")
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	var cam: OrbitalCamera = m.camera
+	var events := []
+	cam.strategic_mode_changed.connect(func(on): events.append(on))
+	check(near(cam.strategic_zoom_threshold, 220.0), "strategic_zoom_threshold defaults to 220 m")
+	check(not cam.strategic_mode and not m.strategic_mode, "starts in full 3D mode")
+	var titan: UnitBase = m.showcase["titan"]
+	var factory: BuildingBase = m.showcase["factory"]
+	var tank: UnitBase = m.showcase["tank"]
+	var link: LogisticsLink = m.manager.links[0]
+	check(titan.visible and factory.visible and tank.visible and link.visible, "3D visuals visible below threshold")
+	# zoom out across the threshold
+	cam.setup(m.planet, m.base_dir, 300.0)
+	check(cam.strategic_mode and m.strategic_mode, "crossing threshold activates Strategic CRT mode")
+	check(events == [true], "strategic_mode_changed(true) emitted once")
+	check(not titan.visible and not factory.visible and not tank.visible, "units/buildings 3D hidden")
+	check(not link.visible and not m.adjacency.visible and not m.swarm.visible, "links/conduits/swarm hidden")
+	check(not m.planet.atmosphere.visible, "atmosphere hidden")
+	check(m.overlay.visible and m.crt_rect.visible, "tactical overlay + CRT shader visible")
+	m.hud._refresh()
+	check(m.hud.badge.visible, "HUD shows STRATEGIC CRT MODE (3D CULLED) badge")
+	var before: int = m.manager.scheduler.total_jobs_run
+	var ore_before: float = (m.showcase["extractor"] as MassExtractor).total_extracted
+	for i in 30:
+		m.manager.step(0.1)
+		m._process(0.1)
+	check((m.showcase["extractor"] as MassExtractor).total_extracted > ore_before, "simulation keeps running while 3D is culled")
+	check(m.manager.scheduler.total_jobs_run >= before, "multi-core scheduler still active")
+	# entities spawned while strategic start hidden
+	var t2: UnitBase = m.spawn_tank(m.P(30, 30), 0)
+	check(not t2.visible, "units spawned in strategic mode start hidden")
+	# overlay projection (far-side culling)
+	check(StrategicOverlay.facing_camera(Vector3(0, 0, 600), Vector3(0, 0, 160)), "near-side point faces camera")
+	check(not StrategicOverlay.facing_camera(Vector3(0, 0, 600), Vector3(0, 0, -160)), "far-side point culled")
+	m.overlay.queue_redraw()
+	# staying inside hysteresis band does not flip back
+	cam.setup(m.planet, m.base_dir, 215.0)
+	check(cam.strategic_mode, "hysteresis keeps CRT mode just under threshold")
+	# zoom back in
+	cam.setup(m.planet, m.base_dir, 100.0)
+	check(not cam.strategic_mode and not m.strategic_mode, "zooming in deactivates Strategic CRT mode")
+	check(events == [true, false], "strategic_mode_changed(false) emitted")
+	m.hud._refresh()
+	check(not m.hud.badge.visible, "badge hidden again")
+	check(titan.visible and factory.visible and tank.visible and t2.visible and link.visible, "3D visuals restored (visible == true)")
+	check(m.adjacency.visible and m.swarm.visible and m.planet.atmosphere.visible and not m.crt_rect.visible, "full 3D rendering restored")
 	m.queue_free()

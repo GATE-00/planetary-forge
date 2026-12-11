@@ -80,10 +80,13 @@ func sim_tick(dt: float) -> void:
 
 
 func _ready() -> void:
-	add_box(Vector3(18, 7, 14), Vector3(0, 3.5, 0), Color(0.35, 0.38, 0.45))
-	add_box(Vector3(10, 5, 10), Vector3(-3, 9.5, 0), Color(0.3, 0.33, 0.4))
-	add_box(Vector3(6, 4, 1), Vector3(5, 3, 7.2), Color(0.1, 0.1, 0.12))
-	add_box(Vector3(4, 1, 4), Vector3(6, 7.5, 0), Color(0.3, 0.9, 0.5), null, 1.2)
+	add_box(Vector3(18, 7, 14), Vector3(0, 3.5, 0), Palette.GUNMETAL)
+	add_box(Vector3(10, 5, 10), Vector3(-3, 9.5, 0), Palette.OLIVE_STEEL)
+	add_box(Vector3(6, 4, 1), Vector3(5, 3, 7.2), Palette.OBSIDIAN)
+	add_box(Vector3(18.4, 0.5, 14.4), Vector3(0, 7.2, 0), Palette.OBSIDIAN)
+	add_box(Vector3(5.2, 0.3, 0.3), Vector3(5, 5.2, 7.4), Palette.CYAN, null, 4.0)
+	add_box(Vector3(18.2, 0.5, 0.5), Vector3(0, 6.6, 7.2), Palette.CYAN, null, 2.5)
+	add_torus(1.6, 2.2, Vector3(6, 10.5, 0), Palette.AMBER, null, 3.5)
 
 
 func info_lines() -> Array[String]:

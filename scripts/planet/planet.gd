@@ -5,7 +5,11 @@ extends Node3D
 @export var radius: float = 160.0
 @export var mesh_resolution: int = 48
 @export var planet_seed: int = 1337
+const SURFACE_SHADER := preload("res://shaders/planet_surface.gdshader")
+const ATMOSPHERE_SHADER := preload("res://shaders/atmosphere.gdshader")
+const SUN_DIRECTION := Vector3(0.45, 0.55, 0.7)   ## direction *toward* the sun
 var _mesh_built := false
+var atmosphere: MeshInstance3D
 
 
 func _ready() -> void:
@@ -106,14 +110,33 @@ func build_mesh() -> void:
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.95
+	var mat := ShaderMaterial.new()
+	mat.shader = SURFACE_SHADER
+	mat.set_shader_parameter("radius", radius)
 	mesh.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
 	mi.name = "Surface"
 	mi.mesh = mesh
 	add_child(mi)
+	_build_atmosphere()
+
+
+## Fresnel-glow atmosphere halo: slightly larger transparent sphere.
+func _build_atmosphere() -> void:
+	var sm := SphereMesh.new()
+	sm.radius = radius * 1.07
+	sm.height = radius * 2.14
+	sm.radial_segments = 96
+	sm.rings = 48
+	atmosphere = MeshInstance3D.new()
+	atmosphere.name = "Atmosphere"
+	atmosphere.mesh = sm
+	atmosphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = ATMOSPHERE_SHADER
+	mat.set_shader_parameter("sun_dir_world", SUN_DIRECTION.normalized())
+	atmosphere.material_override = mat
+	add_child(atmosphere)
 
 
 func _add_tri(idx: PackedInt32Array, verts: PackedVector3Array, a: int, b: int, c: int) -> void:

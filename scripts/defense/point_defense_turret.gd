@@ -78,7 +78,7 @@ func _aim(u: UnitBase) -> void:
 
 
 func _spawn_tracer(u: UnitBase) -> void:
-	if not is_inside_tree() or not u.is_inside_tree():
+	if not is_inside_tree() or not u.is_inside_tree() or not is_visible_in_tree():
 		return
 	var from := global_position + global_transform.basis.y * 5.5
 	var to := u.global_position + u.global_transform.basis.y * (u.scale_meters * 0.5)
@@ -99,13 +99,15 @@ func _spawn_tracer(u: UnitBase) -> void:
 
 
 func _ready() -> void:
-	add_cylinder(2.6, 3.2, 3.0, Vector3(0, 1.5, 0), Color(0.3, 0.32, 0.35))
+	add_cylinder(2.6, 3.2, 3.0, Vector3(0, 1.5, 0), Palette.GUNMETAL)
+	add_torus(2.4, 2.8, Vector3(0, 3.1, 0), Palette.CYAN, null, 3.0)
 	head = Node3D.new()
 	head.position = Vector3(0, 4.0, 0)
 	add_child(head)
-	add_box(Vector3(3, 2, 3.4), Vector3.ZERO, Color(0.45, 0.5, 0.55), head)
-	barrel = add_cylinder(0.3, 0.3, 4.5, Vector3(0, 0.2, -3.2), Color(0.15, 0.15, 0.15), head)
+	add_box(Vector3(3, 2, 3.4), Vector3.ZERO, Palette.OLIVE_STEEL, head)
+	barrel = add_cylinder(0.3, 0.3, 4.5, Vector3(0, 0.2, -3.2), Palette.OBSIDIAN, head)
 	barrel.rotation.x = PI / 2.0
+	add_torus(0.25, 0.5, Vector3(0, 0.2, -5.4), Palette.AMBER, head, 4.0).rotation.x = PI / 2.0
 
 
 func info_lines() -> Array[String]:

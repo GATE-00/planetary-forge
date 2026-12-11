@@ -5,6 +5,14 @@ extends Node3D
 ## recalculated on every placement/removal and visualised with glowing beams.
 
 const MARGIN := 3.0
+const CONDUIT_SHADER := preload("res://shaders/conduit.gdshader")
+## Conduit colours: amber = extraction, cyan = power/production/defense, green = fortification/cost.
+const KEY_COLORS := {
+	"extraction": Palette.AMBER,
+	"production_speed": Palette.CYAN, "energy_cost_reduction": Palette.CYAN,
+	"shield_recharge": Palette.CYAN, "fire_rate": Palette.CYAN,
+	"fortification": Palette.GREEN, "mass_cost_reduction": Palette.GREEN,
+}
 const B := BuildingBase.BuildingType
 
 ## [source type, [target types], bonus key, per-adjacent value, cap]
@@ -21,8 +29,9 @@ const RULES := [
 var planet: Planet
 var buildings: Array = []
 var links: Array = []          ## [[a, b], ...] pairs that have at least one bonus between them
-var beam_mesh: ImmediateMesh
-var beam_instance: MeshInstance3D
+var link_info: Array = []      ## [{a, b, key}] for conduit rendering
+var conduit_mm: MultiMesh
+var beam_instance: MultiMeshInstance3D
 signal recalculated
 
 
@@ -31,15 +40,23 @@ func _init(p: Planet = null) -> void:
 
 
 func _ready() -> void:
-	beam_mesh = ImmediateMesh.new()
-	beam_instance = MeshInstance3D.new()
-	beam_instance.mesh = beam_mesh
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(0.4, 1.0, 0.6)
-	m.emission_enabled = true
-	m.emission = Color(0.4, 1.0, 0.6)
+	conduit_mm = MultiMesh.new()
+	conduit_mm.transform_format = MultiMesh.TRANSFORM_3D
+	conduit_mm.use_colors = true
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.22
+	cyl.bottom_radius = 0.22
+	cyl.height = 1.0
+	cyl.radial_segments = 6
+	cyl.rings = 1
+	conduit_mm.mesh = cyl
+	conduit_mm.instance_count = 0
+	beam_instance = MultiMeshInstance3D.new()
+	beam_instance.multimesh = conduit_mm
+	var m := ShaderMaterial.new()
+	m.shader = CONDUIT_SHADER
 	beam_instance.material_override = m
+	beam_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(beam_instance)
 	_redraw()
 
@@ -83,6 +100,7 @@ func recalculate() -> void:
 				nbrs[buildings[i]].append(buildings[j])
 				nbrs[buildings[j]].append(buildings[i])
 	links.clear()
+	link_info.clear()
 	for target in buildings:
 		for rule in RULES:
 			if not (target.building_type in rule[1]):
@@ -99,6 +117,7 @@ func recalculate() -> void:
 				remaining -= share
 				details[target].append({"source": s, "key": key, "value": share})
 				links.append([s, target])
+				link_info.append({"a": s, "b": target, "key": key})
 	for b in buildings:
 		b.apply_adjacency(bonuses[b], details[b], nbrs[b])
 	_redraw()
@@ -106,25 +125,32 @@ func recalculate() -> void:
 
 
 func _redraw() -> void:
-	if beam_mesh == null:
+	if conduit_mm == null:
 		return
-	beam_mesh.clear_surfaces()
-	if links.is_empty():
-		return
-	beam_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	var seen := {}
-	for pair in links:
-		var key := [pair[0].get_instance_id(), pair[1].get_instance_id()]
+	var segs: Array = []      # [a, b, color]
+	for info in link_info:
+		var key := [info.a.get_instance_id(), info.b.get_instance_id(), info.key]
 		if seen.has(key):
 			continue
 		seen[key] = true
-		var pa: Vector3 = pair[0].position
-		var pb: Vector3 = pair[1].position
-		var prev := pa.normalized() * (planet.radius + 3.0)
+		var color := KEY_COLORS.get(info.key, Palette.CYAN) as Color
+		# Spread overlapping conduits between the same pair slightly.
+		var lane := float(seen.size() % 3) * 0.6
+		var pa: Vector3 = info.a.position
+		var pb: Vector3 = info.b.position
+		var h := planet.radius + 2.2 + lane
+		var prev := pa.normalized() * h
 		for s in range(1, 7):
-			var dir := pa.normalized().slerp(pb.normalized(), s / 6.0)
-			var pt := dir * (planet.radius + 3.0 + sin(s / 6.0 * PI) * 2.0)
-			beam_mesh.surface_add_vertex(prev)
-			beam_mesh.surface_add_vertex(pt)
+			var t := s / 6.0
+			var pt := pa.normalized().slerp(pb.normalized(), t) * (h + sin(t * PI) * 1.8)
+			segs.append([prev, pt, color])
 			prev = pt
-	beam_mesh.surface_end()
+	conduit_mm.instance_count = segs.size()
+	for i in segs.size():
+		var a: Vector3 = segs[i][0]
+		var b: Vector3 = segs[i][1]
+		var d := b - a
+		var basis := Basis(Quaternion(Vector3.UP, d.normalized())).scaled(Vector3(1, d.length(), 1))
+		conduit_mm.set_instance_transform(i, Transform3D(basis, (a + b) * 0.5))
+		conduit_mm.set_instance_color(i, segs[i][2])

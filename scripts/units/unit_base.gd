@@ -50,6 +50,11 @@ func orient_up() -> void:
 	transform.basis = planet.get_surface_basis(position) * Basis(Vector3.UP, heading)
 
 
+## Strategic CRT mode: hide the whole 3D visual subtree (simulation keeps running).
+func set_strategic(on: bool) -> void:
+	visible = not on
+
+
 func is_alive() -> bool:
 	return hp > 0.0
 
@@ -113,17 +118,25 @@ func info_lines() -> Array[String]:
 
 # ---- procedural visual helpers -------------------------------------------------
 
+const SHIELD_SHADER := preload("res://shaders/fresnel_shield.gdshader")
+
+
+## Dark metallic PBR armor by default; `emissive > 0` gives a crisp glowing core instead.
 static func make_material(color: Color, emissive := 0.0, alpha := 1.0) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(color, alpha)
-	m.roughness = 0.7
-	if emissive > 0.0:
-		m.emission_enabled = true
-		m.emission = color
-		m.emission_energy_multiplier = emissive
+	var m: StandardMaterial3D = Palette.glow(color, emissive) if emissive > 0.0 else Palette.armor(color)
 	if alpha < 1.0:
+		m.albedo_color.a = alpha
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+
+## Translucent energy dome with a Fresnel rim (see shaders/fresnel_shield.gdshader).
+static func make_shield_material(color: Color = Palette.CYAN, strength := 1.0) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = SHIELD_SHADER
+	m.set_shader_parameter("shield_color", color)
+	m.set_shader_parameter("strength", strength)
 	return m
 
 
@@ -161,3 +174,35 @@ func add_sphere(r: float, pos: Vector3, color: Color, parent: Node3D = null, emi
 	m.radial_segments = 24
 	m.rings = 12
 	return add_mesh(m, pos, color, parent, emissive, alpha)
+
+
+func add_torus(inner: float, outer: float, pos: Vector3, color: Color, parent: Node3D = null, emissive := 0.0) -> MeshInstance3D:
+	var m := TorusMesh.new()
+	m.inner_radius = inner
+	m.outer_radius = outer
+	m.rings = 32
+	m.ring_segments = 8
+	return add_mesh(m, pos, color, parent, emissive)
+
+
+## Cylinder strut between two local points (legs, cannons, conduits).
+func add_strut(a: Vector3, b: Vector3, radius: float, color: Color, parent: Node3D = null, emissive := 0.0) -> MeshInstance3D:
+	var d := b - a
+	var mi := add_cylinder(radius, radius, d.length(), (a + b) * 0.5, color, parent, emissive)
+	mi.basis = Basis(Quaternion(Vector3.UP, d.normalized()))
+	return mi
+
+
+func add_shield_dome(radius: float, pos: Vector3, color: Color = Palette.CYAN) -> MeshInstance3D:
+	var m := SphereMesh.new()
+	m.radius = radius
+	m.height = radius * 2.0
+	m.radial_segments = 48
+	m.rings = 24
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	mi.material_override = make_shield_material(color)
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi

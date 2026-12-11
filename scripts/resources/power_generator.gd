@@ -30,8 +30,11 @@ func energy_output() -> float:
 
 
 func _ready() -> void:
-	add_cylinder(4.0, 4.5, 4.0, Vector3(0, 2, 0), Color(0.3, 0.3, 0.35))
-	add_sphere(2.4, Vector3(0, 6.0, 0), Color(1.0, 0.9, 0.3), null, 3.0)
+	add_cylinder(4.0, 4.8, 4.0, Vector3(0, 2, 0), Palette.OBSIDIAN)
+	add_cylinder(3.4, 3.4, 1.0, Vector3(0, 4.4, 0), Palette.GUNMETAL)
+	add_sphere(2.3, Vector3(0, 6.6, 0), Palette.AMBER, null, 5.0)
+	var ring := add_torus(3.0, 3.4, Vector3(0, 6.6, 0), Palette.CYAN, null, 3.5)
+	ring.rotation.x = 0.35
 
 
 func info_lines() -> Array[String]:

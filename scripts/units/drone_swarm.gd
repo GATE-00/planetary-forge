@@ -38,12 +38,12 @@ func _build_mesh() -> void:
 	_mm = MultiMesh.new()
 	_mm.transform_format = MultiMesh.TRANSFORM_3D
 	var m := BoxMesh.new()
-	m.size = Vector3(1.0, 0.4, 1.6)
+	m.size = Vector3(0.6, 0.25, 1.0)
 	_mm.mesh = m
 	_mm.instance_count = count
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = _mm
-	mmi.material_override = UnitBase.make_material(Color(0.9, 0.85, 0.4), 1.0)
+	mmi.material_override = UnitBase.make_material(Palette.AMBER, 0.45)
 	add_child(mmi)
 	_commit()
 
@@ -57,7 +57,7 @@ func step(dt: float) -> void:
 
 
 func _process(delta: float) -> void:
-	if planet != null:
+	if planet != null and visible:   # purely cosmetic: idle in Strategic CRT mode
 		step(delta)
 
 

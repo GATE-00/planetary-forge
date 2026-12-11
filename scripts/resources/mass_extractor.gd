@@ -65,9 +65,12 @@ func sim_tick(dt: float) -> void:
 
 
 func _ready() -> void:
-	add_cylinder(4.2, 5.0, 3.0, Vector3(0, 1.5, 0), Color(0.55, 0.4, 0.2))
-	add_cylinder(1.6, 2.4, 8.0, Vector3(0, 6.0, 0), Color(0.7, 0.55, 0.25))
-	add_box(Vector3(1, 1, 7), Vector3(0, 9.5, 0), Color(0.3, 0.3, 0.3))
+	add_cylinder(4.4, 5.2, 3.0, Vector3(0, 1.5, 0), Palette.GUNMETAL)
+	add_torus(4.0, 4.5, Vector3(0, 3.1, 0), Palette.AMBER, null, 3.0)
+	add_cylinder(1.8, 2.6, 8.0, Vector3(0, 7.0, 0), Palette.OLIVE_STEEL)
+	add_cylinder(0.9, 0.9, 5.0, Vector3(0, 10.5, 0), Palette.OBSIDIAN)
+	add_box(Vector3(1.0, 1.0, 8), Vector3(0, 12.0, 0), Palette.GUNMETAL)
+	add_sphere(1.0, Vector3(0, 5.5, -2.0), Palette.AMBER, null, 4.0)
 
 
 func info_lines() -> Array[String]:
