@@ -11,7 +11,8 @@ var _main: Node
 # [file name, camera preset]
 # [file name, camera preset, optional explicit zoom override]
 var _shots := [["base", 3, 0.0], ["forge_titan", 4, 0.0], ["strategic_crt", 5, 760.0], ["terrain_biomes", 6, 0.0], ["orbit", 5, 0.0], ["infantry", 1, 0.0], ["tank", 2, 0.0],
-		["rts_combat", 3, 0.0, "_setup_combat"], ["buildings_closeup", 3, 0.0, "_setup_buildings"], ["industry_closeup", 3, 0.0, "_setup_industry"]]
+		["rts_combat", 3, 0.0, "_setup_combat"], ["buildings_closeup", 3, 0.0, "_setup_buildings"], ["industry_closeup", 3, 0.0, "_setup_industry"],
+		["construction_wireframe", 3, 0.0, "_setup_construction"], ["playable_hud", 3, 0.0, "_setup_playable_hud"]]
 var _idx := 0
 var _out := "/tmp/shots"
 
@@ -109,3 +110,70 @@ func _setup_industry() -> void:
 	_main.camera.pitch = 0.55
 	_main.camera.yaw = -0.6
 	_main.camera.focus_on(s.position.normalized(), 30.0, 2.0)
+
+
+var _site: BuildingBase
+var _site2: BuildingBase
+
+
+## 6.75 m Commander beside a 4.5 m tank, nano-beaming a factory mid wireframe -> solid fill, an Engineer
+## raising a second structure in the wireframe phase and a loaded haul truck delivering metal.
+func _setup_construction() -> void:
+	Engine.time_scale = 1.0
+	_main.range_overlay.set_toggle("attack", false)
+	_main.range_overlay.set_toggle("shield", false)
+	if _site == null:
+		var cmd: CommanderUnit = _main.commander
+		var at: Vector3 = _main.P(16, 44)
+		_main.request_command({"type": "build", "building": BuildingBase.BuildingType.FACTORY, "pos": at, "role": 0, "site": true,
+				"constructor_ids": [int(cmd.get_meta("net_id"))]})
+		_site = _main.manager.buildings[_main.manager.buildings.size() - 1]
+		_site.build_progress = 0.6
+		cmd.position = _main.planet.snap_to_surface(_main.P(11, -6, at))
+		cmd.heading = PI * 0.5
+		cmd.orient_up()
+		cmd.order_tick(0.05, [])
+		var tank: TankUnit = _main.showcase["tank"]
+		tank.stop_orders()
+		tank.position = _main.planet.snap_to_surface(_main.P(17, -9, at))
+		tank.orient_up()
+		tank.guard_anchor = tank.position
+		var eng: ConstructorUnit = _main.showcase["engineer"]
+		var at2: Vector3 = _main.P(-2, 52)
+		_main.request_command({"type": "build", "building": BuildingBase.BuildingType.POWER_GENERATOR, "pos": at2, "site": true,
+				"constructor_ids": [int(eng.get_meta("net_id"))]})
+		_site2 = _main.manager.buildings[_main.manager.buildings.size() - 1]
+		_site2.build_progress = 0.3
+		eng.position = _main.planet.snap_to_surface(_main.P(-4, -5, at2))
+		eng.order_tick(0.05, [])
+		var truck: LogisticsUnit = _main.showcase["logistics_units"][0]
+		_main.logistics.units.erase(truck)
+		truck.cargo = 18.0
+		truck.cargo_kind = ResourceTypes.Kind.REFINED_METAL
+		truck.position = _main.planet.snap_to_surface(_main.P(4, -14, at))
+		truck.heading = -0.6
+		truck.orient_up()
+		Engine.time_scale = 0.02
+	_main.camera.pitch = 0.5
+	_main.camera.yaw = 0.35
+	_main.camera.focus_on(_main.P(24, 38).normalized(), 30.0)
+
+
+## Command panel with stances + ASSIST, and a selected producing factory showing internal storage bars,
+## the URGENT badge and assisting constructors.
+func _setup_playable_hud() -> void:
+	Engine.time_scale = 1.0
+	var bar: FactoryBuilding = _main.showcase["barracks"]
+	bar.input[ResourceTypes.Kind.REFINED_METAL] = 6.0
+	bar.input[ResourceTypes.Kind.ALLOY_COMPONENTS] = 3.0
+	bar.queue_unit("infantry")
+	var cmd: CommanderUnit = _main.commander
+	cmd.position = _main.planet.snap_to_surface(_main.P(-4, 6, bar.position))
+	cmd.issue_order(UnitBase.Order.ASSIST, null, bar)
+	cmd.order_tick(0.05, [])
+	_main.set_selection([bar, cmd])
+	_main.selected = bar
+	Engine.time_scale = 0.02
+	_main.camera.pitch = 0.75
+	_main.camera.yaw = 0.6
+	_main.camera.focus_on(bar.position.normalized(), 70.0)

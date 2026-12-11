@@ -11,6 +11,8 @@ var auto_step := true
 var energy_supply := 0.0
 var energy_demand := 0.0
 var energy_satisfaction := 1.0
+## LogisticsNetwork dispatching physical logistics units (set by main / tests).
+var logistics: Node = null
 
 
 func register_building(b: BuildingBase) -> void:
@@ -68,7 +70,7 @@ func hostiles_of(team: int) -> Array:
 
 func _route_damage(unit: UnitBase, amount: float) -> float:
 	for b in buildings:
-		if b is ShieldGenerator and b != unit and b.team == unit.team and b.shield_hp > 0.0 and b.covers(unit):
+		if b is ShieldGenerator and b != unit and b.team == unit.team and b.shield_hp > 0.0 and not b.is_under_construction and b.covers(unit):
 			amount = b.absorb(amount)
 			if amount <= 0.0:
 				return 0.0
@@ -85,15 +87,21 @@ func step(dt: float) -> void:
 	energy_supply = 0.0
 	energy_demand = 0.0
 	for b in buildings:
+		if b.is_under_construction:
+			energy_demand += b.construction_energy_demand()
+			continue
 		if b is PowerGenerator:
 			energy_supply += b.energy_output()
 		energy_demand += b.energy_demand()
 	energy_satisfaction = 1.0 if energy_demand <= 0.0 else minf(1.0, energy_supply / energy_demand)
 	for b in buildings:
 		b.energy_sat = energy_satisfaction
+	# 1b. Physical logistics units (C&C-style trucks / airships / trains / skiffs).
+	if logistics != null and is_instance_valid(logistics):
+		logistics.step(dt)
 	# 2. Building simulation
 	for b in buildings.duplicate():
-		if is_instance_valid(b):
+		if is_instance_valid(b) and not b.is_under_construction:
 			b.sim_tick(dt)
 	# 3. Logistics: spawn packets, advance ALL packets in one parallel batch, deliver.
 	var all_prog := PackedFloat32Array()

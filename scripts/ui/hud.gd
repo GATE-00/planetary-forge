@@ -78,7 +78,7 @@ var command_panel: PanelContainer
 var command_label: Label
 var order_buttons := {}                ## "attack_move" / "patrol" / "stop" -> Button
 var range_buttons := {}                ## "attack" / "sensor" / "shield" / "all" -> Button
-const HOTKEY_HINT := "WASD/Arrows pan | Q/E rotate | Wheel zoom | RMB-drag orbit | LMB select, drag box, Shift add, dbl-click type | RMB move / attack | A Attack-Move | P Patrol | X Stop | F1-F4 ranges | Esc menu"
+const HOTKEY_HINT := "WASD/Arrows pan | Q/E rotate | Wheel zoom | RMB-drag orbit | LMB select, drag box, Shift add, dbl-click type | RMB move / attack | A Attack-Move | P Patrol | G Assist | T Stance | X Stop | F1-F4 ranges | Esc menu"
 
 
 # ---- styling ---------------------------------------------------------------------------
@@ -431,12 +431,30 @@ func _build_command_panel(root: Control) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	vb.add_child(row)
-	for o in [["attack_move", "ATTACK-MOVE [A]", Palette.RED], ["patrol", "PATROL [P]", Palette.CYAN], ["stop", "STOP [X]", Palette.AMBER]]:
+	for o in [["attack_move", "ATK-MOVE [A]", Palette.RED], ["patrol", "PATROL [P]", Palette.CYAN],
+			["assist", "ASSIST [G]", Color(1.0, 0.76, 0.22)], ["stop", "STOP [X]", Palette.AMBER]]:
 		var b := _btn(row, o[1], func(): _on_order_button(o[0]), "Order for the selected units")
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 12)
 		b.add_theme_color_override("font_color", o[2])
 		order_buttons[o[0]] = b
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 6)
+	vb.add_child(srow)
+	stance_label = Label.new()
+	stance_label.text = "STANCE [T]"
+	stance_label.add_theme_font_size_override("font_size", 12)
+	stance_label.add_theme_color_override("font_color", Color("8fb3cc"))
+	srow.add_child(stance_label)
+	for st in [[UnitBase.Stance.AGGRESSIVE, "AGG", Palette.RED], [UnitBase.Stance.DEFENSIVE, "DEF", Color(0.3, 1.0, 0.5)],
+			[UnitBase.Stance.HOLD_FIRE, "HOLD", Palette.AMBER]]:
+		var sbtn := _btn(srow, st[1], func(): main.set_stance_selected(st[0]), "Unit stance (T cycles)")
+		sbtn.toggle_mode = true
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.add_theme_font_size_override("font_size", 12)
+		sbtn.add_theme_color_override("font_color", st[2])
+		sbtn.add_theme_stylebox_override("pressed", sb(Color(st[2], 0.25), st[2], 2, 4))
+		stance_buttons[st[0]] = sbtn
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 6)
 	vb.add_child(row2)
@@ -450,6 +468,48 @@ func _build_command_panel(root: Control) -> void:
 		b2.add_theme_stylebox_override("pressed", sb(Color(r[2], 0.22), r[2], 2, 10))
 		b2.add_theme_stylebox_override("normal", sb(Color("16212e"), Color(r[2], 0.45), 1, 10))
 		range_buttons[r[0]] = b2
+
+
+var stance_buttons := {}
+var stance_label: Label
+
+
+## Rich status lines for the inspector: construction %, stall badge, internal storage bars with
+## [URGENT] tags, assisting constructors and assigned logistics units.
+func status_lines(u: UnitBase) -> Array[String]:
+	var out: Array[String] = []
+	if u is BuildingBase:
+		var b: BuildingBase = u
+		if b.is_under_construction:
+			var pct := roundi(b.build_progress * 100.0)
+			var bar := "|".repeat(pct / 5) + ".".repeat(20 - pct / 5)
+			out.append("[color=#38d9ff]BUILDING %d%%[/color] [%s] %s  builders %d" % [pct, bar, b.build_phase().to_upper(), b.builders.size()])
+		if b.is_stalled and (b.is_under_construction or b is FactoryBuilding):
+			out.append("[color=#ff5a4a]STALLED: %s[/color]" % b.stall_reason)
+		for k in b.demand_kinds():
+			var cap: float = b.internal_capacity_of(k)
+			if cap <= 0.0:
+				continue
+			var have: float = b.internal_amount(k)
+			var f := clampf(have / cap, 0.0, 1.0)
+			var urgent: bool = b.is_urgent(k)
+			out.append("%s %d/%d  [%s]%s" % [ResourceTypes.SHORT[k].capitalize(), roundi(have), roundi(cap),
+					"#".repeat(roundi(f * 12.0)) + "-".repeat(12 - roundi(f * 12.0)),
+					"  [color=#ff5a4a]URGENT[/color]" if urgent else ""])
+		if b is FactoryBuilding:
+			out.append("[color=#ffc238]ASSISTING CONSTRUCTORS %d[/color]  speed x%.2f" % [b.active_assistants().size(), b.production_speed()])
+		if main.logistics != null:
+			var lu: Array = main.logistics.units_of(b)
+			if not lu.is_empty():
+				var states: Array[String] = []
+				for x in lu:
+					states.append(LogisticsUnit.STATE_NAMES[x.state])
+				out.append("LOGISTICS UNITS %d: %s" % [lu.size(), ", ".join(states)])
+	elif u is ConstructorUnit:
+		for k in [ResourceTypes.Kind.REFINED_METAL, ResourceTypes.Kind.ALLOY_COMPONENTS]:
+			out.append("%s %d/%d%s" % [ResourceTypes.SHORT[k].capitalize(), roundi(u.internal_amount(k)), roundi(u.internal_capacity_of(k)),
+					"  [color=#ff5a4a]URGENT[/color]" if u.is_urgent(k) else ""])
+	return out
 
 
 func _on_order_button(o: String) -> void:
@@ -471,6 +531,10 @@ func _refresh_commands() -> void:
 			order_buttons[k].set_pressed_no_signal(main.order_mode == k)
 	for k in range_buttons:
 		range_buttons[k].set_pressed_no_signal(main.range_overlay.is_enabled(k))
+	var cu: Array = main.commandable_units()
+	for k in stance_buttons:
+		stance_buttons[k].disabled = n == 0
+		stance_buttons[k].set_pressed_no_signal(not cu.is_empty() and cu.any(func(u): return u.stance == k))
 
 
 func _select_tab(t: String) -> void:
@@ -640,11 +704,12 @@ func _refresh() -> void:
 	if main.placing_unit != "":
 		tool_label.text = "Placing unit: %s (click planet, Esc cancels)" % main.placing_unit
 	elif main.placing_type >= 0:
-		tool_label.text = "Placing: %s (click planet, Esc cancels)" % BuildingBase.TYPE_NAMES[main.placing_type]
+		tool_label.text = "Placing: %s blueprint - %s (LMB place, Shift queue, RMB / Esc cancel)" % [BuildingBase.TYPE_NAMES[main.placing_type],
+				"VALID" if main.ghost != null and main.ghost.valid else "BLOCKED"]
 	elif main.link_mode:
 		tool_label.text = "Link: click source building" if main.link_source == null else "Link: click target building"
 	elif main.order_mode != "":
-		tool_label.text = "%s: left-click destination (Shift queues, Esc / RMB cancels)" % ("ATTACK-MOVE" if main.order_mode == "attack_move" else "PATROL")
+		tool_label.text = "%s: left-click destination (Shift queues, Esc / RMB cancels)" % ({"attack_move": "ATTACK-MOVE", "patrol": "PATROL", "assist": "ASSIST (click friendly site / factory / unit)"}.get(main.order_mode, main.order_mode.to_upper()))
 	else:
 		tool_label.text = ""
 	_refresh_card()
@@ -675,6 +740,7 @@ func _refresh_card() -> void:
 	shield_bar.value = u.shield
 	var lines: Array[String] = u.info_lines()
 	var out: Array[String] = ["HP %d / %d   Armor %d" % [roundi(u.hp), roundi(u.max_hp), roundi(u.armor)]]
+	out.append_array(status_lines(u))
 	var in_adj := false
 	for i in range(3, lines.size()):
 		var ln := lines[i]
@@ -683,7 +749,7 @@ func _refresh_card() -> void:
 			out.append("[color=#ffb830]ADJACENCY BONUSES[/color]")
 		elif in_adj:
 			out.append("[color=#46e07a]%s[/color]" % ln.replace("[", "(").replace("]", ")"))
-		else:
+		elif not (ln.begins_with("Internal ") or ln.begins_with("UNDER CONSTRUCTION")):
 			out.append(ln.replace("[", "(").replace("]", ")"))
 	card_text.text = "\n".join(out)
 

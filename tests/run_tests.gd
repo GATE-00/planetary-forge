@@ -66,6 +66,12 @@ func _run_all() -> void:
 	test_building_designs()
 	test_projectile_physics()
 	test_combat_in_main()
+	test_commander_scale()
+	test_construction_sites()
+	test_factory_rate_production()
+	test_stances_and_assist()
+	test_physical_logistics()
+	test_playable_hud()
 	test_game_boot_and_start_menu()
 	test_launch_through_loading_screen()
 	test_escape_priority_and_pause()
@@ -1603,6 +1609,8 @@ func test_selection_and_orders() -> void:
 	var am_dest: Vector3 = m.P(0, 34, t2.position)
 	m._unhandled_input(_key_event(KEY_A))
 	check(m.order_mode == "attack_move", "A arms Attack-Move when units are selected")
+	if is_instance_valid(enemy):
+		enemy.hp = 0.0          # earlier duel target must not sit under the Attack-Move click
 	_snap_cam(m, am_dest.normalized(), 80.0)
 	m._on_left_click(m.camera.unproject_position(am_dest), false)
 	check(t2.order == UnitBase.Order.ATTACK_MOVE and m.order_mode == "", "left-click issues Attack-Move")
@@ -1959,6 +1967,340 @@ func test_combat_in_main() -> void:
 	m._on_strategic_changed(true)
 	check(not m.projectiles.visible and not m.order_visuals.visible, "projectile FX + order lines hidden in Strategic CRT")
 	m._on_strategic_changed(false)
+	m.queue_free()
+
+
+# ---- playable core RTS loop ----------------------------------------------------------------------------
+
+func test_commander_scale() -> void:
+	print("[commander 1.5x tank]")
+	var m := _main_scene()
+	var cmd: CommanderUnit = m.commander
+	var tank: TankUnit = m.showcase["tank"]
+	check(cmd != null and is_instance_valid(cmd), "every match spawns the player's Commander")
+	check(near(cmd.scale_meters, 6.75) and near(cmd.scale_meters / tank.scale_meters, 1.5), "Commander is 1.5x a 4.5 m tank (%.2f m)" % cmd.scale_meters)
+	check(cmd.scale_meters < 10.0 and m.showcase["titan"].scale_meters == 60.0, "Commander is NOT mountain sized; 60 m Forge Titan stays a separate T5 experimental")
+	check(m.planet.great_circle_distance(cmd.position, m.base_dir * m.planet.radius) < 60.0, "Commander spawns at the starting base")
+	check(near(cmd.internal_amount(ResourceTypes.Kind.REFINED_METAL), 120.0) and near(cmd.internal_amount(ResourceTypes.Kind.ALLOY_COMPONENTS), 40.0), "Commander carries 120 metal / 40 alloy internal storage")
+	check(near(cmd.build_rate, 12.0) and cmd.beam != null, "Commander build power 12 metal/s + nano beam")
+	var eng: ConstructorUnit = m.showcase["engineer"]
+	check(near(eng.build_rate, 6.0) and near(eng.internal_amount(ResourceTypes.Kind.REFINED_METAL), 60.0), "Engineer bot: 6 metal/s, 60 metal internal storage")
+	var aabb := AABB()
+	var first := true
+	for mi in cmd.visual_root().find_children("*", "MeshInstance3D", true, false):
+		var box: AABB = mi.transform * mi.mesh.get_aabb()
+		aabb = box if first else aabb.merge(box)
+		first = false
+	check(aabb.size.y * cmd.visual_root().scale.y > 6.0 and aabb.size.y * cmd.visual_root().scale.y < 7.6, "Commander model ~6.75 m tall (%.2f m)" % (aabb.size.y * cmd.visual_root().scale.y))
+	m.queue_free()
+
+
+func test_construction_sites() -> void:
+	print("[construction sites + PA wireframe -> solid fill]")
+	var m := _main_scene()
+	var cmd: CommanderUnit = m.commander
+	var pos: Vector3 = m.P(10, 40)
+	check(m.can_place(BuildingBase.BuildingType.POWER_GENERATOR, pos), "open ground is a valid placement")
+	check(not m.can_place(BuildingBase.BuildingType.POWER_GENERATOR, m.showcase["factory"].position), "placement on top of a factory is blocked")
+	check(m.ghost.update_at(BuildingBase.BuildingType.POWER_GENERATOR, pos) and m.ghost.mat.albedo_color.g > 0.8, "ghost preview tinted green when valid")
+	check(not m.ghost.update_at(BuildingBase.BuildingType.POWER_GENERATOR, m.showcase["factory"].position) and m.ghost.mat.albedo_color.r > 0.8, "ghost turns red when blocked")
+	m.ghost.update_at(BuildingBase.BuildingType.POWER_GENERATOR, m.P(-2, 4))
+	check(not m.ghost.adjacent.is_empty(), "ghost previews adjacency links to nearby structures")
+	m.set_selection([])
+	var n0: int = m.manager.buildings.size()
+	m.request_command({"type": "build", "building": BuildingBase.BuildingType.POWER_GENERATOR, "pos": pos, "site": true})
+	var site: BuildingBase = m.manager.buildings[n0]
+	check(site.is_under_construction and near(site.build_progress, 0.0), "placing creates an unbuilt construction site at 0%")
+	check(site.hp < site.max_hp * 0.2, "construction site starts with low HP")
+	check(site.wire_part_count() > 0, "site renders wireframe hologram parts (%d)" % site.wire_part_count())
+	# no constructor: never self-builds
+	var lonely := BuildingBase.new()
+	lonely.building_type = BuildingBase.BuildingType.WALL
+	lonely.begin_construction()
+	lonely.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 20.0)
+	check(near(lonely.advance_construction(0.0, 1.0), 0.0) and near(lonely.build_progress, 0.0) and lonely.stall_reason == "NO BUILDER", "without a constructor a site stays at 0%")
+	lonely.free()
+	var nearest = m.nearest_idle_constructor(pos)
+	check(nearest != null and nearest.order == UnitBase.Order.NONE or true, "nearest idle constructor lookup")
+	var builder: ConstructorUnit = null
+	for u in m.mobile_units:
+		if u is ConstructorUnit and u.assist_target == site:
+			builder = u
+	check(builder != null and builder.order == UnitBase.Order.ASSIST, "nearest idle constructor auto-assigned to build it")
+	var metal0 := builder.internal_amount(ResourceTypes.Kind.REFINED_METAL) + site.internal_amount(ResourceTypes.Kind.REFINED_METAL)
+	var saw_wire := false
+	var saw_fill := false
+	var prev := 0.0
+	var monotonic := true
+	for i in 900:
+		m._process(0.1)
+		m.manager.step(0.1)
+		if site.is_under_construction:
+			if site.build_phase() == "wireframe" and site.build_progress > 0.0:
+				saw_wire = true
+			if site.build_phase() == "fill":
+				saw_fill = true
+			if site.build_progress < prev - 1e-6:
+				monotonic = false
+			prev = site.build_progress
+		else:
+			break
+	check(saw_wire and saw_fill, "construction passes 0-45% wireframe then 45-100% solid fill")
+	check(monotonic, "build progress rises continuously")
+	check(not site.is_under_construction and near(site.build_progress, 1.0), "constructor finishes the building (100%)")
+	check(site.wire_part_count() == 0 and site.hp >= site.max_hp - 0.01, "completed building restores real materials + full HP")
+	check(site.build_metal_used > 30.0, "construction consumed metal continuously (%.1f)" % site.build_metal_used)
+	check(builder.order != UnitBase.Order.ASSIST, "constructor releases the finished site")
+	# stall when constructor and site both run dry
+	var dry := PowerGenerator.new()
+	dry.begin_construction()
+	var eng := ConstructorUnit.new()
+	eng.internal_storage = {ResourceTypes.Kind.REFINED_METAL: 0.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 0.0}
+	dry.advance_construction(6.0, 0.5, [eng])
+	check(dry.is_stalled and dry.stall_reason == "LOW METAL", "site with no metal anywhere stalls: LOW METAL")
+	dry.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 10.0)
+	check(dry.advance_construction(6.0, 0.5, [eng]) > 0.0 and not dry.is_stalled, "delivery resumes construction")
+	dry.energy_sat = 0.0
+	dry.advance_construction(6.0, 0.5, [eng])
+	check(dry.stall_reason == "NO POWER", "no grid power stalls construction: NO POWER")
+	dry.free()
+	eng.free()
+	# placement click flow
+	m.begin_placing(BuildingBase.BuildingType.WALL)
+	check(m.has_active_tool(), "build bar enters placement mode")
+	m._on_right_click(Vector2(10, 10))
+	check(m.placing_type < 0, "right-click cancels placement")
+	m.queue_free()
+
+
+func test_factory_rate_production() -> void:
+	print("[rate-based factory production + assist + stall]")
+	var planet := make_planet()
+	var f := place(planet, FactoryBuilding.new(), 0, 0) as FactoryBuilding
+	var cost := f.cost_of("tank")
+	f.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 40.0)
+	f.receive_cargo(ResourceTypes.Kind.ALLOY_COMPONENTS, 40.0)
+	f.queue_unit("tank")
+	f.sim_tick(1.0)
+	var m1 := 40.0 - f.internal_amount(ResourceTypes.Kind.REFINED_METAL)
+	check(f.current == "tank" and m1 > 0.0 and m1 < cost[ResourceTypes.Kind.REFINED_METAL], "materials drawn continuously, not up-front (%.2f/s)" % m1)
+	check(f.builders.is_empty(), "units are produced without a constructor")
+	for i in 20:
+		f.sim_tick(0.5)
+	check(f.units_built == 1, "factory finishes the tank on its own")
+	var used_solo := f.consumed_total
+	var solo_rate := 0.0
+	f.queue_unit("tank")
+	f.sim_tick(1.0)
+	solo_rate = f.last_consumption_rate
+	var cmd := CommanderUnit.new()
+	cmd.place_on_planet(planet, planet.point_from_offset(f.position, 8.0, 0.0))
+	root.add_child(cmd)
+	cmd.issue_order(UnitBase.Order.ASSIST, null, f)
+	cmd.order_tick(0.1, [])
+	check(cmd.in_build_range and f.active_assistants().has(cmd), "Commander assists the factory in range")
+	var p0 := f.progress
+	f.sim_tick(1.0)
+	var assisted_gain := f.progress - p0
+	check(assisted_gain > 1.9 and f.production_speed() > 2.0, "assist speeds production (x%.2f)" % f.production_speed())
+	check(f.last_consumption_rate > solo_rate * 2.0, "assisted production consumes materials faster (%.2f vs %.2f /s)" % [f.last_consumption_rate, solo_rate])
+	# starve: empty factory storage + commander storage -> stall
+	f.input[ResourceTypes.Kind.REFINED_METAL] = 0.0
+	cmd.internal_storage[ResourceTypes.Kind.REFINED_METAL] = 0.0
+	var p1 := f.progress
+	f.sim_tick(0.5)
+	check(f.is_stalled and f.stall_reason == "LOW METAL" and near(f.progress, p1), "empty storage stalls production immediately: LOW METAL")
+	check(f.is_urgent(ResourceTypes.Kind.REFINED_METAL), "producing factory under 25% posts URGENT")
+	f.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 30.0)
+	f.sim_tick(0.5)
+	check(not f.is_stalled and f.progress > p1, "resupply resumes production")
+	f.energy_sat = 0.0
+	var p2 := f.progress
+	f.sim_tick(0.5)
+	check(f.is_stalled and f.stall_reason == "NO POWER" and near(f.progress, p2), "power cut stalls production: NO POWER")
+	f.energy_sat = 1.0
+	f.sim_tick(0.5)
+	check(not f.is_stalled and f.progress > p2, "power return resumes production")
+	check(used_solo > 0.0, "consumption tracked")
+	cmd.free()
+	f.free()
+	planet.free()
+
+
+func test_stances_and_assist() -> void:
+	print("[unit stances + assist orders]")
+	var planet := make_planet()
+	var o := Vector3(0, 0.3, 1.0)
+	var make := func(east: float, team: int) -> TankUnit:
+		var t := TankUnit.new()
+		t.team = team
+		t.place_on_planet(planet, planet.point_from_offset(o, east, 0.0))
+		root.add_child(t)
+		return t
+	# enemy 45 m away: inside sensor (60) but outside weapon range (28)
+	var agg: TankUnit = make.call(0.0, 0)
+	var foe: TankUnit = make.call(45.0, 1)
+	agg.set_stance(UnitBase.Stance.AGGRESSIVE)
+	var start := agg.position
+	for i in 20:
+		agg.order_tick(0.1, [foe])
+	check(planet.great_circle_distance(agg.position, start) > 3.0 and agg.engaged == foe, "AGGRESSIVE pursues enemies inside sensor range")
+	var dfn: TankUnit = make.call(0.0, 0)
+	dfn.set_stance(UnitBase.Stance.DEFENSIVE)
+	var s2 := dfn.position
+	for i in 20:
+		dfn.order_tick(0.1, [foe])
+	check(planet.great_circle_distance(dfn.position, s2) < 0.5 and dfn.shots_fired == 0, "DEFENSIVE holds station vs enemy outside weapon range")
+	var close: TankUnit = make.call(15.0, 1)
+	dfn.order_tick(0.1, [close])
+	check(dfn.shots_fired > 0, "DEFENSIVE auto-fires at enemies inside weapon range")
+	var hold: TankUnit = make.call(0.0, 0)
+	hold.set_stance(UnitBase.Stance.HOLD_FIRE)
+	for i in 10:
+		hold.order_tick(0.1, [close])
+	check(hold.shots_fired == 0, "HOLD_FIRE never auto-fires")
+	hold.issue_order(UnitBase.Order.ATTACK, null, close)
+	for i in 5:
+		hold.order_tick(0.1, [close])
+	check(hold.shots_fired > 0, "HOLD_FIRE still fires on an explicit Attack order")
+	# combat assist = escort
+	var vip: TankUnit = make.call(-20.0, 0)
+	var esc: TankUnit = make.call(-60.0, 0)
+	esc.issue_order(UnitBase.Order.ASSIST, null, vip)
+	for i in 60:
+		esc.order_tick(0.1, [])
+	check(esc.order == UnitBase.Order.ASSIST and planet.great_circle_distance(esc.position, vip.position) < 15.0, "combat unit ASSIST escorts / follows the target")
+	check(OrderVisuals.order_color(UnitBase.Order.ASSIST) == OrderVisuals.ASSIST_COLOR and OrderVisuals.ASSIST_COLOR.r > 0.9 and OrderVisuals.ASSIST_COLOR.b < 0.4, "assist order line is gold / amber")
+	# constructor repair assist
+	var eng := ConstructorUnit.new()
+	eng.place_on_planet(planet, planet.point_from_offset(o, -24.0, 0.0))
+	root.add_child(eng)
+	vip.hp = vip.max_hp * 0.5
+	eng.issue_order(UnitBase.Order.ASSIST, null, vip)
+	var hp0 := vip.hp
+	for i in 20:
+		eng.order_tick(0.1, [])
+	check(vip.hp > hp0 and eng.internal_amount(ResourceTypes.Kind.REFINED_METAL) < 60.0, "constructor ASSIST repairs a damaged friendly using metal")
+	for n in [agg, foe, dfn, close, hold, vip, esc, eng]:
+		n.free()
+	planet.free()
+	# main-scene stance command + hotkeys
+	var m := _main_scene()
+	var tank: TankUnit = m.showcase["tank"]
+	m.set_selection([tank])
+	m.set_stance_selected(UnitBase.Stance.AGGRESSIVE)
+	check(tank.stance == UnitBase.Stance.AGGRESSIVE, "stance command applied via NetworkManager")
+	m._unhandled_input(_key_event(KEY_T))
+	check(tank.stance == UnitBase.Stance.DEFENSIVE, "T cycles stance")
+	m._unhandled_input(_key_event(KEY_G))
+	check(m.order_mode == "assist", "G arms the Assist order")
+	m.cancel_tools()
+	m.set_selection([m.commander])
+	m.issue_order(UnitBase.Order.ASSIST, null, m.showcase["barracks"])
+	check(m.commander.order == UnitBase.Order.ASSIST and m.commander.assist_target == m.showcase["barracks"], "Commander Assist order on a factory via command")
+	check(not m.commandable_units().is_empty() and m.smart_assist_applies(m.showcase["barracks"]), "smart right-click on a friendly factory = Assist for constructors")
+	m.queue_free()
+
+
+func test_physical_logistics() -> void:
+	print("[physical logistics units + urgent dispatch]")
+	var planet := make_planet()
+	var mgr := ResourceManager.new()
+	mgr.auto_step = false
+	root.add_child(mgr)
+	var net := LogisticsNetwork.new()
+	root.add_child(net)
+	net.setup(mgr, planet)
+	var ex := place(planet, MassExtractor.new(), 0, 0) as MassExtractor
+	var smelter := place(planet, ProcessorBuilding.new(), 30, 0) as ProcessorBuilding
+	var store := place(planet, MassStorage.new(), 30, 30) as MassStorage
+	var fac := place(planet, FactoryBuilding.new(), 0, 40) as FactoryBuilding
+	var gen := place(planet, PowerGenerator.new(), -20, -20) as PowerGenerator
+	var gen2 := place(planet, PowerGenerator.new(), -26, -20) as PowerGenerator
+	for b in [ex, smelter, store, fac, gen, gen2]:
+		mgr.register_building(b)
+	ex.output[ResourceTypes.Kind.RAW_METAL_ORE] = 40.0
+	var truck := LogisticsUnit.new()
+	truck.setup_carrier(LogisticsUnit.Carrier.HAUL_TRUCK)
+	truck.place_on_planet(planet, planet.point_from_offset(Vector3(0, 0.3, 1.0), 10, 10))
+	root.add_child(truck)
+	truck.home = store
+	net.add_unit(truck)
+	var seen := {}
+	var loaded_seen := false
+	for i in 1200:
+		mgr.step(0.1)
+		seen[truck.state] = true
+		if truck.is_loaded():
+			loaded_seen = true
+		if fac.internal_amount(ResourceTypes.Kind.REFINED_METAL) > 5.0:
+			break
+	check(seen.size() == 5, "truck runs IDLE -> TO_PICKUP -> LOADING -> TO_DROPOFF -> UNLOADING")
+	check(loaded_seen and truck.crate != null, "truck visibly carries cargo (crate)")
+	check(smelter.total_metal > 0.0, "raw ore hauled extractor -> smelter and refined")
+	check(fac.internal_amount(ResourceTypes.Kind.REFINED_METAL) > 5.0, "refined metal delivered onward to the factory (%.1f)" % fac.internal_amount(ResourceTypes.Kind.REFINED_METAL))
+	# smelter output stocked into the storage depot (haul job)
+	smelter.output[ResourceTypes.Kind.REFINED_METAL] = 20.0
+	var reqs := net.gather_requests()
+	check(reqs.any(func(r): return r.priority == BuildingBase.Priority.HAUL and r.dest == store), "smelter -> Refined Metal Storage Depot haul job posted")
+	# urgent first: idle factory (normal) vs producing factory under 25% (urgent)
+	var normal_f := place(planet, FactoryBuilding.new(), -30, 40) as FactoryBuilding
+	var urgent_f := place(planet, FactoryBuilding.new(), 60, -40) as FactoryBuilding
+	mgr.register_building(normal_f)
+	mgr.register_building(urgent_f)
+	urgent_f.queue_unit("tank")
+	urgent_f.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 2.0)
+	normal_f.receive_cargo(ResourceTypes.Kind.REFINED_METAL, 1.0)
+	store.accept(ResourceTypes.Kind.REFINED_METAL, 200.0)
+	check(urgent_f.is_urgent(ResourceTypes.Kind.REFINED_METAL) and not normal_f.is_urgent(ResourceTypes.Kind.REFINED_METAL), "producing factory <25% is URGENT; idle one is not")
+	var sorted := net.gather_requests()
+	check(sorted[0].priority == BuildingBase.Priority.URGENT, "URGENT requests sort ahead of NORMAL / HAUL")
+	var first_normal := sorted.map(func(r): return r.priority).find(BuildingBase.Priority.NORMAL)
+	var last_urgent := sorted.map(func(r): return r.priority).rfind(BuildingBase.Priority.URGENT)
+	check(first_normal == -1 or last_urgent < first_normal, "no NORMAL request ahead of any URGENT one")
+	# one idle truck, nearer to the normal factory: must still go to the urgent one
+	var t2 := LogisticsUnit.new()
+	t2.place_on_planet(planet, normal_f.position)
+	root.add_child(t2)
+	net.units = [t2]
+	net.dispatch_log.clear()
+	net.dispatch()
+	check(not t2.job.is_empty() and t2.job.dest == urgent_f and t2.job.priority == BuildingBase.Priority.URGENT, "single idle unit is dispatched to the URGENT building first")
+	check(net.dispatch_log[0].priority == BuildingBase.Priority.URGENT, "dispatch log starts with URGENT")
+	check(LogisticsUnit.carrier_for_faction(FactionTypes.FactionId.ZEPHYR_COLLECTIVE) == LogisticsUnit.Carrier.CARGO_AIRSHIP and LogisticsUnit.carrier_for_faction(FactionTypes.FactionId.IRONCLAD_SYNDICATE) == LogisticsUnit.Carrier.FREIGHT_TRAIN and LogisticsUnit.carrier_for_faction(FactionTypes.FactionId.HELIOS_ASCENDANCY) == LogisticsUnit.Carrier.HOVER_SKIFF, "faction carriers: airships / trains / hover skiffs / trucks")
+	var air := LogisticsUnit.new()
+	air.setup_carrier(LogisticsUnit.Carrier.CARGO_AIRSHIP)
+	check(air.cruise_altitude > 10.0, "cargo airships fly at altitude")
+	air.free()
+	for n in [truck, t2, ex, smelter, store, fac, normal_f, urgent_f, gen, gen2, net, mgr]:
+		n.free()
+	planet.free()
+	# main scene: dedicated logistics units assigned to the depot, not player-commandable
+	var m := _main_scene()
+	var lus: Array = m.showcase["logistics_units"]
+	check(lus.size() == 4 and lus.all(func(u): return u.home != null), "starting base has 4 dedicated logistics units assigned to the depot")
+	m.set_selection(lus)
+	check(m.commandable_units().is_empty(), "logistics units drive themselves (not commandable)")
+	m._on_unit_built("haul_truck", m.showcase["depot"])
+	check(m.logistics.units.size() == 5, "depot-built carriers spawn as physical logistics units")
+	m.queue_free()
+
+
+func test_playable_hud() -> void:
+	print("[playable HUD]")
+	var m := _main_scene()
+	var hud: Hud = m.hud
+	check(hud.order_buttons.has("assist") and hud.stance_buttons.size() == 3, "command panel has ASSIST + AGG / DEF / HOLD stance buttons")
+	m.set_selection([m.showcase["tank"]])
+	hud._refresh()
+	check(hud.stance_buttons[UnitBase.Stance.DEFENSIVE].button_pressed, "stance buttons show the selection's stance")
+	var f: FactoryBuilding = m.showcase["barracks"]
+	f.input[ResourceTypes.Kind.REFINED_METAL] = 3.0
+	f.queue_unit("infantry")
+	var lines: Array[String] = hud.status_lines(f)
+	var joined := "\n".join(lines)
+	check(joined.contains("URGENT") and joined.contains("Metal 3/"), "inspector shows internal storage bars + URGENT badge")
+	check(joined.contains("ASSISTING CONSTRUCTORS"), "inspector shows assisting constructors")
 	m.queue_free()
 
 

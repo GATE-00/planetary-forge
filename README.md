@@ -95,6 +95,40 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
 
 ![Strategic CRT mode](docs/screenshots/strategic_crt.png)
 
+## Playable core loop: Commander, construction, stances, Assist & physical logistics
+
+![6.75 m Commander beside a 4.5 m tank nano-beaming a factory mid wireframe -> solid fill; Engineer raising a wireframe power generator; haul truck carrying metal](docs/screenshots/construction_wireframe.png)
+![Command panel with stances + Assist; selected producing barracks with internal storage bars, URGENT badges and an assisting Commander](docs/screenshots/playable_hud.png)
+
+* **Commander** (`scripts/units/commander_unit.gd`) — every match spawns the player's **6.75 m** command mech (exactly **1.5x a 4.5 m
+  tank**) at the starting base, with **12 metal/s** build power, **120 metal / 40 alloy** internal storage, a shoulder cannon and an amber
+  nano construction beam. **Engineer bots** (`constructor_unit.gd`, 6 metal/s, 60 metal / 20 alloy) are built from Engineer roster
+  entries. The **60 m Forge Titan** is only a T5 Experimental showcase, parked away from the base.
+* **Building placement** — pick a structure in the build bar: a surface-conforming ghost shows **green / red** validity and cyan
+  adjacency preview links. Left-click places a **construction site** (0%, 10% HP, inactive) and assigns the selected constructors (or the
+  nearest idle one). Right-click / Esc cancels; Shift places several.
+* **Planetary Annihilation-style build animation** (`shaders/build_wire.gdshader`, `shaders/build_fill.gdshader`) — **0-45%** a glowing
+  wireframe hologram (real triangle-edge line meshes) rises from the base; **45-100%** the solid armor fills in bottom-to-top behind a
+  glowing seam while the wireframe above it remains; at **100%** the real materials snap back with a completion pulse and the building's
+  economy / production / turret / shield logic switches on.
+* **Construction rules** — buildings need a constructor (no builder = no progress). Units come out of production facilities without one.
+  Construction and factory production both **consume metal / alloy continuously** as progress is made, drawing first from the building's
+  internal storage and then from the constructors' storage, plus grid energy. If materials or power run out, the work **stalls**
+  (`STALLED: LOW METAL / LOW ALLOY / NO POWER`) and picks up again when a delivery arrives or power comes back.
+* **Assist** (`G` + click, `ASSIST [G]` button, or smart right-click) — constructors build sites, **boost factories** (+build power ->
+  faster production; the assisted share of the work costs **+30% materials**) and repair damaged friendlies. Combat units **escort / guard**
+  their Assist target. Assist order lines are **gold**.
+* **Stances** (`T` cycles, `AGG / DEF / HOLD` buttons): **Aggressive** chases enemies within sensor range (leashed), **Defensive** (default)
+  holds its guard anchor and fires only inside weapon range, **Hold Fire** fires only on an explicit Attack order.
+* **Physical logistics units** (`scripts/resources/logistics_unit.gd`, `logistics_network.gd`) — dedicated carriers are owned by a Logistics
+  Depot: Terran **Haul Trucks**, Zephyr **Cargo Airships**, Ironclad **Freight Trains**, Helios **Hover Supply Skiffs**. Each runs
+  `IDLE -> TO_PICKUP -> LOADING -> TO_DROPOFF -> UNLOADING` and shows a glowing crate while loaded. Chain: Extractor ore -> Smelter ->
+  **Refined Metal Storage Depot** -> construction sites / factories / fabricators / constructor bots. Every building and constructor has
+  a modest **internal storage** (storage depots hold 500). A producing or under-construction building below **25%** posts an
+  **URGENT** request; the dispatcher always serves URGENT first (lowest fill, then oldest), then normal top-ups (<75%), then haul jobs.
+  The HUD inspector shows storage bars, `URGENT` / `STALLED` badges, assisting constructors and assigned logistics units.
+  *(The older long-range LogisticsLink routes still run alongside as the inter-site supply lines.)*
+
 ## Start Menu, Pause Menu & Loading Screens
 The game boots (F5) into the **Start Menu** over a live, slowly orbiting 42 km² planet (starfield + atmosphere, no HUD, no
 simulation running). App flow is a small state machine, `GameFlow` (`scripts/ui/game_flow.gd`):
@@ -138,10 +172,13 @@ under a test `SceneTree` script (no `current_scene`) go straight into a match, s
 | LMB drag | Box select (combat units preferred over buildings) |
 | Shift + LMB / drag | Toggle / add to the selection |
 | Double-click | Select all visible friendly units of that type |
-| RMB (click) | Move with formation spread · on an enemy: Attack · cancels build/arm tools |
+| RMB (click) | Move with formation spread · on an enemy: Attack · on a friendly site/factory: Assist · cancels build/arm tools |
 | A then LMB | Attack-Move (A arms the order when units are selected; arrows still pan sideways) |
 | P then LMB | Patrol between the current position and the clicked point |
 | X | Stop (halt + clear queued orders) |
+| G then LMB (or ASSIST [G]) | Assist: constructors build a site / boost a factory / repair; combat units escort. Smart RMB on a friendly site/factory (constructors) or on a constructor (combat units) does the same |
+| T (or AGG / DEF / HOLD) | Cycle / set unit stance: Aggressive · Defensive · Hold Fire |
+| Build bar + LMB | Place a construction-site blueprint (green/red ghost); selected or nearest idle constructor builds it · RMB / Esc cancels · Shift places more |
 | Shift + any order | Queue it after the current order |
 | F1 / F2 / F3 / F4 | Attack / sensor / shield range rings · ALL friendly vs selection (also HUD pills ATK / SEN / SHD / ALL) |
 | Ctrl + LMB | Move order for the selection |

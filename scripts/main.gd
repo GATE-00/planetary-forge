@@ -48,6 +48,9 @@ var crt_rect: ColorRect
 var weather: WeatherSystem
 ## Player faction (drives which metal logistics system new routes use; selectable in the HUD).
 var player_faction: int = FactionTypes.FactionId.TERRAN_VANGUARD
+var logistics: LogisticsNetwork
+var ghost: Node3D
+var commander: CommanderUnit
 @export var planet_seed := 1337
 @export var planet_preset: int = PlanetGenerator.Preset.TEMPERATE
 
@@ -155,6 +158,10 @@ func world_systems() -> void:
 	swarm.setup(planet, manager.scheduler, 1024, base_dir)
 	weather = _own(WeatherSystem.new(), "Weather")
 	weather.setup(planet, camera)
+	logistics = _own(LogisticsNetwork.new(), "Logistics")
+	logistics.setup(manager, planet)
+	ghost = _own(PlacementGhost.new(), "PlacementGhost")
+	ghost.setup(self)
 
 
 ## Step 4: faction economy grid, base, units, range rings and order lines.
@@ -208,6 +215,9 @@ func teardown_world() -> void:
 	mobile_units.clear()
 	showcase = {}
 	logistics_fleet = {}
+	logistics = null
+	ghost = null
+	commander = null
 	var fast: bool = flow == null or flow.loading == null or flow.loading.fast
 	for n in _world_nodes:
 		if is_instance_valid(n):
@@ -502,14 +512,30 @@ func populate_world() -> void:
 		create_building(B.POWER_GENERATOR, P(15.5, z))
 
 	# --- scale showcase ---
-	var titan := spawn_titan(P(10, 62))
+	var titan := spawn_titan(P(70, 85))     # parked well away from the base: it is a T5 showcase, not the main bot
 	var inf := spawn_infantry(P(4, 26), 0)
 	var tank := spawn_tank(P(12, 24), 0)
 	spawn_tank(P(17, 27), 0)
 	spawn_tank(P(22, 23), 0)
 	showcase["infantry"] = inf
 	showcase["tank"] = tank
-	showcase["titan"] = titan
+	showcase["titan"] = titan       # 60 m T5 Experimental showcase - NOT the player's main bot
+
+	# --- the player's Commander (1.5x tank = 6.75 m) + an Engineer at the starting base ---
+	commander = spawn_commander(P(6, 16))
+	showcase["commander"] = commander
+	showcase["engineer"] = spawn_engineer(P(0, 20))
+	# --- dedicated physical logistics units assigned to the depot / storage hub ---
+	var home: BuildingBase = depot if depot != null else mid_store
+	var carrier := LogisticsUnit.carrier_for_faction(player_faction)
+	var carriers: Array = []
+	for i in 4:
+		carriers.append(spawn_logistics_unit(home, carrier, P(-56 + i * 3.0, -8)))
+	showcase["logistics_units"] = carriers
+	# storage depot starts stocked with refined metal / alloy so the first deliveries can roll
+	mid_store.accept(ResourceTypes.Kind.REFINED_METAL, 160.0)
+	mid_store.accept(ResourceTypes.Kind.ALLOY_COMPONENTS, 40.0)
+	showcase["storage"] = mid_store
 
 	# --- Zephyr spider-bot squad perched on the impassable mountain ridge + VTOL wing ---
 	var spiders: Array = []
@@ -633,6 +659,8 @@ func _register_unit(u: UnitBase) -> void:
 	manager.register_unit(u)
 	u.died.connect(_on_unit_died)
 	mobile_units.append(u)
+	if u is ConstructorUnit and logistics != null:
+		logistics.consumers_extra.append(u)
 	_assign_id(u)
 	_apply_strategic(u)
 
@@ -697,6 +725,38 @@ func spawn_titan(pos: Vector3) -> MountainExperimental:
 	return u
 
 
+func spawn_commander(pos: Vector3) -> CommanderUnit:
+	var u := CommanderUnit.new()
+	u.faction_id = player_faction
+	u.place_on_planet(planet, pos)
+	_register_unit(u)
+	return u
+
+
+func spawn_engineer(pos: Vector3) -> ConstructorUnit:
+	var u := ConstructorUnit.new()
+	u.faction_id = player_faction
+	u.place_on_planet(planet, pos)
+	_register_unit(u)
+	return u
+
+
+## Physical logistics unit owned by `home` (driven by the LogisticsNetwork, not by player orders).
+func spawn_logistics_unit(home: BuildingBase, carrier: int, pos: Vector3) -> LogisticsUnit:
+	var u := LogisticsUnit.new()
+	u.setup_carrier(carrier)
+	u.home = home
+	u.faction_id = player_faction
+	u.place_on_planet(planet, pos)
+	u.projectiles = projectiles
+	units_root.add_child(u)
+	manager.register_unit(u)
+	_assign_id(u)
+	_apply_strategic(u)
+	logistics.add_unit(u)
+	return u
+
+
 func spawn_skirmish_targets() -> void:
 	for i in 6:
 		var t := spawn_tank(P(50 + (i % 3) * 4, -12 + i * 4.5), 1)
@@ -727,6 +787,8 @@ func _on_unit_built(unit_id: String, factory: FactoryBuilding) -> void:
 				spawn_naval(sea, 0)
 		_:
 			if FactoryBuilding.CARRIER_MODE.has(unit_id):
+				spawn_logistics_unit(factory, [LogisticsUnit.Carrier.HAUL_TRUCK, LogisticsUnit.Carrier.CARGO_AIRSHIP,
+						LogisticsUnit.Carrier.FREIGHT_TRAIN][FactoryBuilding.CARRIER_MODE[unit_id]], at)
 				var mode: int = FactoryBuilding.CARRIER_MODE[unit_id]
 				logistics_fleet[mode] = int(logistics_fleet.get(mode, 0)) + 1
 				for l in manager.links:
@@ -738,6 +800,7 @@ func _on_unit_built(unit_id: String, factory: FactoryBuilding) -> void:
 ## Logistics carriers raise their route capacity instead of spawning a mobile unit.
 func _on_roster_unit_built(def: Dictionary, factory: FactoryBuilding, at: Vector3) -> UnitBase:
 	if def.unit_role == FactionTypes.UnitRole.LOGISTICS_CARRIER:
+		spawn_logistics_unit(factory, LogisticsUnit.carrier_for_faction(int(def.faction_id)), at)
 		var mode: int = def.special_rules.carrier_mode
 		logistics_fleet[mode] = int(logistics_fleet.get(mode, 0)) + 1
 		for l in manager.links:
@@ -745,23 +808,34 @@ func _on_roster_unit_built(def: Dictionary, factory: FactoryBuilding, at: Vector
 				l.apply_fleet(logistics_fleet[mode])
 		return null
 	var u: UnitBase = null
-	match int(def.factory_role):
-		FactoryBuilding.FactoryRole.BARRACKS: u = InfantryBattalion.new()
-		FactoryBuilding.FactoryRole.VEHICLE_FACTORY: u = SpiderBot.new() if def.can_climb_mountains else TankUnit.new()
-		FactoryBuilding.FactoryRole.AIRFIELD: u = AirUnit.new()
-		FactoryBuilding.FactoryRole.SHIPYARD:
-			at = _nearest_water(factory.position, 60.0)
-			if at == Vector3.ZERO:
-				return null
-			u = NavalUnit.new()
-	if u == null:
-		return null
+	if def.unit_role == FactionTypes.UnitRole.ENGINEER and int(def.factory_role) != FactoryBuilding.FactoryRole.SHIPYARD \
+			and int(def.factory_role) != FactoryBuilding.FactoryRole.AIRFIELD:
+		u = ConstructorUnit.new()
+	else:
+		u = _unit_for_role(def, factory)
+		if u == null:
+			return null
+	if u is NavalUnit:
+		at = _nearest_water(factory.position, 60.0)
 	var proto_scale := u.scale_meters
 	u.apply_unit_def(def)
 	u.faction_id = def.faction_id
 	u.visual_scale = clampf(def.scale_m / maxf(proto_scale, 0.1), 0.3, 60.0) * u.visual_scale
 	u.place_on_planet(planet, at)
 	_register_unit(u)
+	return u
+
+
+func _unit_for_role(def: Dictionary, factory: FactoryBuilding) -> UnitBase:
+	var u: UnitBase = null
+	match int(def.factory_role):
+		FactoryBuilding.FactoryRole.BARRACKS: u = InfantryBattalion.new()
+		FactoryBuilding.FactoryRole.VEHICLE_FACTORY: u = SpiderBot.new() if def.can_climb_mountains else TankUnit.new()
+		FactoryBuilding.FactoryRole.AIRFIELD: u = AirUnit.new()
+		FactoryBuilding.FactoryRole.SHIPYARD:
+			if _nearest_water(factory.position, 60.0) == Vector3.ZERO:
+				return null
+			u = NavalUnit.new()
 	return u
 
 
@@ -788,7 +862,25 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 		return
 	match cmd.get("type", ""):
 		"build":
-			create_building(int(cmd.building), cmd.pos, int(cmd.get("role", -1)))
+			var site := create_building(int(cmd.building), cmd.pos, int(cmd.get("role", -1)))
+			if site != null and bool(cmd.get("site", false)):
+				site.begin_construction()
+				var builders: Array = []
+				for id in cmd.get("constructor_ids", []):
+					var c: Node = entities.get(int(id))
+					if c is ConstructorUnit and c.is_alive():
+						builders.append(c)
+				if builders.is_empty():
+					var nc := nearest_idle_constructor(site.position)
+					if nc != null:
+						builders.append(nc)
+				for c in builders:
+					c.issue_order(UnitBase.Order.ASSIST, null, site, bool(cmd.get("queue", false)))
+		"stance":
+			for id in cmd.get("unit_ids", []):
+				var su: Node = entities.get(int(id))
+				if su is UnitBase and is_instance_valid(su):
+					su.set_stance(int(cmd.stance))
 		"link":
 			var a: Node = entities.get(int(cmd.from_id))
 			var b: Node = entities.get(int(cmd.to_id))
@@ -880,6 +972,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				if has_commandable_selection():
 					arm_order("patrol")
 			KEY_X: stop_selected()
+			KEY_G:
+				if has_commandable_selection():
+					arm_order("assist")
+			KEY_T: cycle_stance()
 			KEY_F1: range_overlay.toggle("attack")
 			KEY_F2: range_overlay.toggle("sensor")
 			KEY_F3: range_overlay.toggle("shield")
@@ -1046,7 +1142,47 @@ func set_selection(nodes: Array) -> void:
 
 ## Friendly mobile units in the selection (the ones that take orders).
 func commandable_units() -> Array:
-	return get_selection().filter(func(u): return u.team == 0 and not u.is_structure())
+	return get_selection().filter(func(u): return u.team == 0 and not u.is_structure() and u.is_commandable())
+
+
+func selected_constructors() -> Array:
+	return commandable_units().filter(func(u): return u is ConstructorUnit)
+
+
+## Nearest friendly constructor (Commander / Engineer) that is not busy with an Assist job.
+func nearest_idle_constructor(at: Vector3) -> ConstructorUnit:
+	var best: ConstructorUnit = null
+	var bd := INF
+	for u in mobile_units:
+		if u is ConstructorUnit and is_instance_valid(u) and u.is_alive() and u.team == 0 and u.order != UnitBase.Order.ASSIST:
+			var d := planet.great_circle_distance(at, u.position)
+			if d < bd:
+				bd = d
+				best = u
+	return best
+
+
+## Place a construction site (blueprint) and hand it to the selected / nearest constructor.
+func place_construction(t: int, pos: Vector3, role := -1, queue := false) -> void:
+	var ids: Array = []
+	for c in selected_constructors():
+		ids.append(int(c.get_meta("net_id")))
+	request_command({"type": "build", "building": t, "pos": pos, "role": role, "site": true,
+			"constructor_ids": ids, "queue": queue})
+
+
+func set_stance_selected(s: int) -> void:
+	var ids: Array = []
+	for u in commandable_units():
+		ids.append(int(u.get_meta("net_id")))
+	if not ids.is_empty():
+		request_command({"type": "stance", "unit_ids": ids, "stance": s})
+
+
+func cycle_stance() -> void:
+	var us := commandable_units()
+	if not us.is_empty():
+		set_stance_selected((us[0].stance + 1) % 3)
 
 
 func has_commandable_selection() -> bool:
@@ -1062,7 +1198,7 @@ func box_select(rect: Rect2, additive := false) -> Array:
 		if not (u is UnitBase) or u.planet != planet or u.team != 0 or not u.is_alive() or not u.is_inside_tree():
 			continue
 		var sp: Variant = screen_pos_of(u)
-		if sp == null or not rect.grow(2.0).has_point(sp):
+		if sp == null or not rect.grow(2.0).has_point(sp) or not u.is_commandable():
 			continue
 		(structs if u.is_structure() else mobiles).append(u)
 	var picked := mobiles if not mobiles.is_empty() else structs
@@ -1133,6 +1269,26 @@ func issue_order(kind: int, point: Variant = null, target: Node = null, queue :=
 	request_command(cmd)
 
 
+## Smart right-click on a friendly: constructors assist sites / factories / damaged friendlies;
+## combat units escort friendly units.
+func smart_assist_applies(t: Node) -> bool:
+	if not selected_constructors().is_empty():
+		return t is BuildingBase and (t.is_under_construction or t is FactoryBuilding or t.hp < t.max_hp) \
+				or (t is UnitBase and t.hp < t.max_hp)
+	return t is ConstructorUnit         # combat units: right-click the Commander / Engineers to guard them
+
+
+## Placement validity: buildable terrain and no overlap with existing footprints.
+func can_place(t: int, pos: Vector3) -> bool:
+	if planet == null or not planet.can_build_at(pos, t == B.MASS_EXTRACTOR):
+		return false
+	var r := PlacementGhost.footprint_of(t)
+	for b in manager.buildings:
+		if is_instance_valid(b) and planet.great_circle_distance(pos, b.position) < r + b.footprint_radius * 0.9:
+			return false
+	return true
+
+
 func stop_selected() -> void:
 	order_mode = ""
 	issue_order(UnitBase.Order.NONE)
@@ -1153,6 +1309,12 @@ func _apply_unit_order(cmd: Dictionary) -> void:
 		UnitBase.Order.NONE:
 			for u in us:
 				u.stop_orders()
+		UnitBase.Order.ASSIST:
+			var at: Node = entities.get(int(cmd.get("target_id", -1)))
+			if at is UnitBase and is_instance_valid(at) and at.is_alive() and at.team == 0:
+				for u in us:
+					if u != at:
+						u.issue_order(UnitBase.Order.ASSIST, null, at, queue)
 		UnitBase.Order.ATTACK:
 			var t: Node = entities.get(int(cmd.get("target_id", -1)))
 			if t is UnitBase and is_instance_valid(t) and t.is_alive():
@@ -1178,6 +1340,9 @@ func _on_right_click(screen: Vector2, shift := false) -> void:
 	if picked is UnitBase and picked.team != 0:
 		issue_order(UnitBase.Order.ATTACK, null, picked, shift)
 		return
+	if picked is UnitBase and picked.team == 0 and not get_selection().has(picked) and smart_assist_applies(picked):
+		issue_order(UnitBase.Order.ASSIST, null, picked, shift)
+		return
 	var hit: Variant = ground_point(screen)
 	if hit != null:
 		issue_order(UnitBase.Order.MOVE, hit, null, shift)
@@ -1192,7 +1357,10 @@ func _on_left_click(screen: Vector2, ctrl: bool, shift := false) -> void:
 	if placing_type >= 0:
 		var hit: Variant = ground_point(screen)
 		if hit != null:
-			request_command({"type": "build", "building": placing_type, "pos": hit, "role": placing_role})
+			if can_place(placing_type, hit):
+				place_construction(placing_type, hit, placing_role, shift)
+				if not shift:
+					cancel_tools()
 		return
 	var picked := pick_entity(screen)
 	if link_mode:
@@ -1204,6 +1372,12 @@ func _on_left_click(screen: Vector2, ctrl: bool, shift := false) -> void:
 						"to_id": picked.get_meta("net_id"), "kind": -1})
 				link_source = null
 				link_mode = false
+		return
+	if order_mode == "assist":
+		if picked is UnitBase and picked.team == 0:
+			issue_order(UnitBase.Order.ASSIST, null, picked, shift)
+		if not shift:
+			order_mode = ""
 		return
 	if order_mode != "":
 		var kind := UnitBase.Order.ATTACK_MOVE if order_mode == "attack_move" else UnitBase.Order.PATROL

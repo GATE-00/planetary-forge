@@ -170,8 +170,9 @@ func request_upgrade() -> bool:
 ## Stockpile cap: 40 normally; large enough for the queued unit / pending upgrade when those cost more.
 func _update_input_cap() -> void:
 	var need := 0.0
-	if not queue.is_empty():
-		for v in cost_of(queue[0]).values():
+	var next_id := current if current != "" else (queue[0] if not queue.is_empty() else "")
+	if next_id != "":
+		for v in cost_of(next_id).values():
 			need = maxf(need, v)
 	if upgrade_pending and tech_tier < max_tier:
 		var c := next_upgrade_cost()
@@ -298,21 +299,103 @@ func sim_tick(dt: float) -> void:
 	if current == "" and queue.is_empty() and auto_build and max_auto_queue > 0:
 		queue_unit(default_unit())
 	if current == "" and not queue.is_empty():
-		var cost := cost_of(queue[0])
-		if _has_inputs(cost):
-			for k in cost:
-				input[k] -= cost[k]
-			current = queue.pop_front()
-			progress = 0.0
-	if current != "":
-		progress += dt * (1.0 + get_bonus("production_speed")) * energy_sat
-		if progress >= build_time_of(current):
-			var done := current
-			current = ""
-			progress = 0.0
-			units_built += 1
-			built_log.append(done)
-			unit_built.emit(done, self)
+		current = queue.pop_front()
+		progress = 0.0
+	if current == "":
+		is_stalled = false
+		stall_reason = ""
+		return
+	_produce(dt)
+
+
+## Base build power of a production facility (metal/s equivalent); assisting constructors add theirs.
+const FACTORY_BUILD_POWER := 10.0
+## Assisted production costs more: the assisted share of the work consumes +30% materials.
+const ASSIST_COST_PREMIUM := 1.3
+var consumed_total := 0.0
+var last_consumption_rate := 0.0
+
+
+func active_assistants() -> Array:
+	builders = builders.filter(func(c): return is_instance_valid(c) and c.is_alive() and c.assist_target == self and c.in_build_range)
+	return builders
+
+
+func assist_power() -> float:
+	var p := 0.0
+	for c in active_assistants():
+		p += c.build_rate
+	return p
+
+
+## Production speed multiplier (adjacency x constructor assist).
+func production_speed() -> float:
+	return (1.0 + get_bonus("production_speed")) * (1.0 + assist_power() / FACTORY_BUILD_POWER)
+
+
+## Rate-based production: materials are drawn continuously while the unit is built (from the
+## factory's internal storage, then assisting constructors' storage). Empty storage or no grid power
+## stalls production immediately; it resumes as soon as resources / power return.
+func _produce(dt: float) -> void:
+	last_consumption_rate = 0.0
+	if energy_sat < 0.05:
+		is_stalled = true
+		stall_reason = "NO POWER"
+		return
+	var bt := build_time_of(current)
+	var cost := cost_of(current)
+	var ap := assist_power()
+	var assist_mult := 1.0 + ap / FACTORY_BUILD_POWER
+	var speed := (1.0 + get_bonus("production_speed")) * assist_mult * energy_sat
+	var frac := minf(dt * speed / bt, 1.0 - progress / bt)
+	var premium := 1.0 + ((assist_mult - 1.0) / assist_mult) * (ASSIST_COST_PREMIUM - 1.0)
+	var helpers := active_assistants()
+	for k in cost:
+		var per: float = float(cost[k]) * premium
+		if per <= 0.0:
+			continue
+		var have := internal_amount(k)
+		for c in helpers:
+			have += c.internal_amount(k)
+		if have + 1e-6 < per * frac:
+			frac = minf(frac, have / per)
+			if frac <= 1e-6:
+				is_stalled = true
+				stall_reason = "LOW ALLOY" if k == ResourceTypes.Kind.ALLOY_COMPONENTS else "LOW METAL"
+				return
+	var used := 0.0
+	for k in cost:
+		var need: float = float(cost[k]) * premium * frac
+		used += need
+		var from_self := minf(internal_amount(k), need)
+		input[k] = internal_amount(k) - from_self
+		need -= from_self
+		for c in helpers:
+			if need <= 0.0:
+				break
+			need -= c.draw_internal(k, need)
+	consumed_total += used
+	last_consumption_rate = used / maxf(dt, 1e-5)
+	is_stalled = false
+	stall_reason = ""
+	progress += frac * bt
+	if progress >= bt - 1e-4:
+		var done := current
+		current = ""
+		progress = 0.0
+		units_built += 1
+		built_log.append(done)
+		unit_built.emit(done, self)
+
+
+func demand_kinds() -> Array:
+	if is_under_construction:
+		return super.demand_kinds()
+	return accepts
+
+
+func is_actively_working() -> bool:
+	return is_under_construction or current != "" or not queue.is_empty()
 
 
 func _ready() -> void:
@@ -345,6 +428,9 @@ func info_lines() -> Array[String]:
 			get_available_units().size(), get_locked_units().size()])
 	if upgrading:
 		l.append("Upgrading to Tier %d: %.0f%%" % [upgrade_target, 100.0 * upgrade_progress / UPGRADE_COSTS[upgrade_target].time])
+	if is_stalled:
+		l.append("STALLED: %s" % stall_reason)
+	l.append("Assisting constructors: %d  (x%.2f speed, %.1f mat/s)" % [active_assistants().size(), production_speed(), last_consumption_rate])
 	l.append("Queue: %d  Building: %s (%.0f%%)  Built: %d" % [queue.size(), current if current != "" else "idle",
 			100.0 * progress / build_time_of(current) if current != "" else 0.0, units_built])
 	return l

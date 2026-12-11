@@ -56,8 +56,17 @@ var visual_scale := 1.0
 var _visual_root: Node3D
 
 # ---- weapons, sensors and RTS orders -----------------------------------------------------
-enum Order { NONE, MOVE, ATTACK, ATTACK_MOVE, PATROL }
-const ORDER_NAMES := ["Idle", "Move", "Attack", "Attack-Move", "Patrol"]
+enum Order { NONE, MOVE, ATTACK, ATTACK_MOVE, PATROL, ASSIST }
+const ORDER_NAMES := ["Idle", "Move", "Attack", "Attack-Move", "Patrol", "Assist"]
+## Unit stances: AGGRESSIVE chases enemies inside sensor range; DEFENSIVE (default) holds its guard
+## anchor and only fires at enemies inside weapon range; HOLD_FIRE never auto-fires (explicit Attack only).
+enum Stance { AGGRESSIVE, DEFENSIVE, HOLD_FIRE }
+const STANCE_NAMES := ["AGG", "DEF", "HOLD"]
+var stance: int = Stance.DEFENSIVE
+var guard_anchor: Variant = null
+## ASSIST target (construction site / factory / damaged friendly / escorted unit).
+var assist_target = null
+var in_build_range := false
 ## Range-ring radii (meters along the surface). 0 = none (no ring drawn).
 var attack_range := 0.0
 var sensor_range := 0.0
@@ -253,6 +262,7 @@ func info_lines() -> Array[String]:
 	if sensor_range > 0.0 or shield_range > 0.0:
 		lines.append("Sensors %.0f m%s" % [sensor_range, ("   Shield radius %.0f m" % shield_range) if shield_range > 0.0 else ""])
 	if not is_structure():
+		lines.append("Stance: %s" % ["Aggressive", "Defensive", "Hold Fire"][stance])
 		lines.append("Order: %s%s" % [ORDER_NAMES[order], ("  (+%d queued)" % order_queue.size()) if not order_queue.is_empty() else ""])
 	return lines
 
@@ -311,6 +321,7 @@ func issue_order(kind: int, point: Variant = null, target = null, queue := false
 
 
 func _begin_order(o: Dictionary) -> void:
+	_leave_assist()
 	order = o.order
 	order_point = o.point
 	if order_point != null and planet != null:
@@ -319,6 +330,10 @@ func _begin_order(o: Dictionary) -> void:
 	engaged = null
 	patrol_origin = null
 	blocked = false
+	guard_anchor = null
+	if order == Order.ASSIST:
+		assist_target = o.target
+		attack_target = null
 	match order:
 		Order.MOVE, Order.ATTACK_MOVE:
 			move_target = order_point
@@ -331,6 +346,8 @@ func _begin_order(o: Dictionary) -> void:
 
 ## Stop: halt and clear every queued order.
 func stop_orders() -> void:
+	_leave_assist()
+	guard_anchor = planet.snap_to_surface(position) if planet != null else position
 	order_queue.clear()
 	order = Order.NONE
 	order_point = null
@@ -341,6 +358,7 @@ func stop_orders() -> void:
 
 
 func _complete_order() -> void:
+	_leave_assist()
 	if not order_queue.is_empty():
 		_begin_order(order_queue.pop_front())
 		return
@@ -349,6 +367,59 @@ func _complete_order() -> void:
 	attack_target = null
 	engaged = null
 	patrol_origin = null
+	guard_anchor = planet.snap_to_surface(position) if planet != null else position
+
+
+func set_stance(s: int) -> void:
+	stance = clampi(s, 0, 2)
+	if stance == Stance.HOLD_FIRE and order == Order.NONE:
+		engaged = null
+		move_target = null
+
+
+func stance_name() -> String:
+	return STANCE_NAMES[stance]
+
+
+## Stop assisting (constructors unregister from the site / factory).
+func _leave_assist() -> void:
+	if assist_target != null and is_instance_valid(assist_target) and assist_target is BuildingBase:
+		assist_target.builders.erase(self)
+	assist_target = null
+	in_build_range = false
+
+
+func is_constructor() -> bool:
+	return false
+
+
+func is_commandable() -> bool:
+	return true
+
+
+## Escort / guard tick for combat units assisting a friendly unit or building.
+func _assist_tick(_dt: float, foes: Array) -> UnitBase:
+	if not _target_alive(assist_target) or assist_target == self:
+		move_target = null
+		_complete_order()
+		return null
+	var t: Node3D = assist_target
+	var guard_r: float = (t.footprint_radius if t is BuildingBase else t.scale_meters) + maxf(scale_meters * 1.5, 4.0)
+	var enemy: UnitBase = null
+	if can_attack() and stance != Stance.HOLD_FIRE:
+		enemy = acquire_enemy(foes, aggro_range())
+		if enemy != null and planet.great_circle_distance(enemy.position, t.position) > aggro_range() + guard_r:
+			enemy = null
+	if enemy != null:
+		engaged = enemy
+		if distance_to_unit(enemy) > effective_attack_range() * 0.9:
+			move_target = enemy.position
+		else:
+			move_target = null
+		return enemy
+	engaged = null
+	move_target = t.position if planet.great_circle_distance(position, t.position) > guard_r else null
+	return null
 
 
 func _arrived(p: Vector3) -> bool:
@@ -379,7 +450,7 @@ func order_tick(dt: float, foes: Array) -> void:
 					else:
 						_complete_order()
 		Order.ATTACK_MOVE, Order.PATROL:
-			var enemy: UnitBase = acquire_enemy(foes, aggro_range()) if can_attack() else null
+			var enemy: UnitBase = acquire_enemy(foes, aggro_range()) if can_attack() and stance != Stance.HOLD_FIRE else null
 			if enemy != null:
 				engaged = enemy
 				if distance_to_unit(enemy) > effective_attack_range() * 0.9:
@@ -405,16 +476,55 @@ func order_tick(dt: float, foes: Array) -> void:
 		Order.MOVE:
 			if move_target == null:
 				_complete_order()
+		Order.ASSIST:
+			fire_at = _assist_tick(dt, foes)
+		Order.NONE:
+			fire_at = _idle_stance_tick(foes)
 	step_move(dt)
 	regen_shield(dt)
 	if can_attack():
-		if fire_at == null:
+		if fire_at == null and stance != Stance.HOLD_FIRE:
 			fire_at = acquire_enemy(foes, effective_attack_range())   # opportunistic fire on the move / idle
 		if fire_at != null:
 			aim_at_world(ProjectileManager.aim_point(fire_at))
 			if weapon_timer <= 0.0 and distance_to_unit(fire_at) <= effective_attack_range():
 				fire_weapon(fire_at)
 				weapon_timer = weapon_cooldown
+
+
+## Idle behaviour per stance. AGGRESSIVE pursues enemies within sensor range (leashed to its guard
+## anchor), DEFENSIVE never chases and walks back to its anchor if displaced, HOLD_FIRE does nothing.
+func _idle_stance_tick(foes: Array) -> UnitBase:
+	if is_structure() or planet == null:
+		return null
+	if guard_anchor == null:
+		guard_anchor = planet.snap_to_surface(position)
+	if move_target != null and engaged == null:
+		guard_anchor = move_target          # externally steered: guard wherever it is headed
+	var anchor: Vector3 = guard_anchor
+	match stance:
+		Stance.AGGRESSIVE:
+			if not can_attack():
+				return null
+			var e := acquire_enemy(foes, maxf(sensor_range, effective_attack_range()))
+			if e != null and planet.great_circle_distance(anchor, e.position) < maxf(sensor_range, effective_attack_range()) * 1.5:
+				engaged = e
+				move_target = e.position if distance_to_unit(e) > effective_attack_range() * 0.9 else null
+				return e
+			engaged = null
+			if move_target == null and planet.great_circle_distance(position, anchor) > 2.0:
+				move_target = anchor
+		Stance.DEFENSIVE:
+			engaged = null
+			var near := acquire_enemy(foes, effective_attack_range()) if can_attack() else null
+			if near != null:
+				move_target = null
+				return near
+			if move_target == null and planet.great_circle_distance(position, anchor) > 2.0:
+				move_target = anchor
+		Stance.HOLD_FIRE:
+			engaged = null
+	return null
 
 
 ## Legacy helper: shoot the nearest enemy in range without moving (skirmish raiders / tests).

@@ -6,6 +6,7 @@ extends Node3D
 const MOVE_COLOR := Color(0.32, 1.0, 0.5, 0.9)
 const ATTACK_COLOR := Color(1.0, 0.32, 0.26, 0.9)
 const PATROL_COLOR := Color(0.28, 0.9, 1.0, 0.9)
+const ASSIST_COLOR := Color(1.0, 0.76, 0.22, 0.9)
 const SELECT_COLOR := Color(0.4, 1.0, 0.6, 0.95)
 const ENEMY_SELECT_COLOR := Color(1.0, 0.35, 0.3, 0.95)
 
@@ -29,6 +30,7 @@ static func order_color(order: int) -> Color:
 	match order:
 		UnitBase.Order.ATTACK, UnitBase.Order.ATTACK_MOVE: return ATTACK_COLOR
 		UnitBase.Order.PATROL: return PATROL_COLOR
+		UnitBase.Order.ASSIST: return ASSIST_COLOR
 	return MOVE_COLOR
 
 
@@ -107,6 +109,12 @@ func _draw_orders(im: ImmediateMesh, u: UnitBase, pulse: float) -> int:
 				n += _leg(im, from, t.position, ATTACK_COLOR)
 				n += _waypoint(im, t.position, ATTACK_COLOR, pulse, selection_radius(t) + 0.6)
 				from = t.position
+		UnitBase.Order.ASSIST:
+			if u._target_alive(u.assist_target):
+				var at: UnitBase = u.assist_target
+				n += _leg(im, from, at.position, ASSIST_COLOR)
+				n += _waypoint(im, at.position, ASSIST_COLOR, pulse, selection_radius(at) + 0.6)
+				from = at.position
 		UnitBase.Order.PATROL:
 			if u.order_point != null and u.patrol_origin != null:
 				n += _leg(im, from, u.order_point, PATROL_COLOR)
@@ -117,7 +125,7 @@ func _draw_orders(im: ImmediateMesh, u: UnitBase, pulse: float) -> int:
 	for q in u.order_queue:
 		var c2 := order_color(q.order)
 		var p: Variant = q.point
-		if q.order == UnitBase.Order.ATTACK and q.target != null and is_instance_valid(q.target):
+		if (q.order == UnitBase.Order.ATTACK or q.order == UnitBase.Order.ASSIST) and q.target != null and is_instance_valid(q.target):
 			p = q.target.position
 		if p == null:
 			continue
