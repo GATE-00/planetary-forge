@@ -1,0 +1,163 @@
+class_name UnitBase
+extends Node3D
+## Root of the unit hierarchy. Everything that lives on the planet surface (infantry
+## battalions, vehicles, structures, experimentals) shares HP/armor/shield, spherical
+## movement and radial-up orientation.
+
+signal died(unit: UnitBase)
+signal damaged(unit: UnitBase, amount: float)
+
+enum ScaleTier { INFANTRY_BATTALION, VEHICLE, STRUCTURE, EXPERIMENTAL }
+const TIER_NAMES := ["Infantry Battalion", "Vehicle", "Structure", "Experimental"]
+
+var display_name := "Unit"
+var tier: ScaleTier = ScaleTier.VEHICLE
+## Characteristic size (height or length) in meters.
+var scale_meters := 1.0
+var team := 0
+var max_hp := 100.0
+var hp := 100.0
+var armor := 0.0                 ## damage multiplier = 100 / (100 + armor)
+var max_shield := 0.0
+var shield := 0.0
+var shield_recharge := 0.0       ## per second
+var move_speed := 8.0
+var move_target: Variant = null  ## Vector3 on planet surface, or null
+var heading := 0.0
+var planet: Planet
+## Optional hook: Callable(unit, amount) -> remaining damage (set by ResourceManager for shield domes).
+var damage_filter: Callable = Callable()
+
+
+func _enter_tree() -> void:
+	add_to_group("units")
+
+
+func reset_stats() -> void:
+	hp = max_hp
+	shield = max_shield
+
+
+func place_on_planet(p: Planet, pos: Vector3) -> void:
+	planet = p
+	position = p.snap_to_surface(pos)
+	orient_up()
+
+
+func orient_up() -> void:
+	if planet == null:
+		return
+	transform.basis = planet.get_surface_basis(position) * Basis(Vector3.UP, heading)
+
+
+func is_alive() -> bool:
+	return hp > 0.0
+
+
+## Advance toward move_target along the great circle. Returns true while moving.
+func step_move(dt: float) -> bool:
+	if planet == null or move_target == null:
+		return false
+	var target: Vector3 = move_target
+	var old := position
+	position = SimScheduler.steer_point(position, target, move_speed * dt, planet.radius)
+	var delta := position - old
+	if delta.length_squared() > 1e-8:
+		var local := planet.get_surface_basis(position).inverse() * delta
+		heading = atan2(-local.x, -local.z)
+	orient_up()
+	if planet.great_circle_distance(position, target) < 0.05:
+		move_target = null
+		return false
+	return true
+
+
+func take_damage(amount: float, bypass_shield := false) -> float:
+	if not is_alive() or amount <= 0.0:
+		return 0.0
+	if not bypass_shield and damage_filter.is_valid():
+		amount = damage_filter.call(self, amount)
+		if amount <= 0.0:
+			return 0.0
+	if not bypass_shield and shield > 0.0:
+		var absorbed := minf(shield, amount)
+		shield -= absorbed
+		amount -= absorbed
+	var dealt := amount * 100.0 / (100.0 + armor)
+	hp = maxf(0.0, hp - dealt)
+	damaged.emit(self, dealt)
+	if hp <= 0.0:
+		died.emit(self)
+	return dealt
+
+
+func regen_shield(dt: float) -> void:
+	if max_shield > 0.0 and is_alive():
+		shield = minf(max_shield, shield + shield_recharge * dt)
+
+
+func tier_name() -> String:
+	return TIER_NAMES[tier]
+
+
+## Lines for the HUD inspector.
+func info_lines() -> Array[String]:
+	var lines: Array[String] = []
+	lines.append("%s  [%s]" % [display_name, tier_name()])
+	lines.append("Scale: %.1f m" % scale_meters)
+	lines.append("HP: %d / %d   Armor: %d" % [roundi(hp), roundi(max_hp), roundi(armor)])
+	if max_shield > 0.0:
+		lines.append("Shield: %d / %d" % [roundi(shield), roundi(max_shield)])
+	return lines
+
+
+# ---- procedural visual helpers -------------------------------------------------
+
+static func make_material(color: Color, emissive := 0.0, alpha := 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(color, alpha)
+	m.roughness = 0.7
+	if emissive > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = emissive
+	if alpha < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+
+func add_mesh(mesh: Mesh, pos: Vector3, color: Color, parent: Node3D = null,
+		emissive := 0.0, alpha := 1.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = make_material(color, emissive, alpha)
+	mi.position = pos
+	(parent if parent != null else self).add_child(mi)
+	return mi
+
+
+func add_box(size: Vector3, pos: Vector3, color: Color, parent: Node3D = null, emissive := 0.0) -> MeshInstance3D:
+	var m := BoxMesh.new()
+	m.size = size
+	return add_mesh(m, pos, color, parent, emissive)
+
+
+func add_cylinder(r_top: float, r_bottom: float, h: float, pos: Vector3, color: Color,
+		parent: Node3D = null, emissive := 0.0) -> MeshInstance3D:
+	var m := CylinderMesh.new()
+	m.top_radius = r_top
+	m.bottom_radius = r_bottom
+	m.height = h
+	m.radial_segments = 16
+	m.rings = 1
+	return add_mesh(m, pos, color, parent, emissive)
+
+
+func add_sphere(r: float, pos: Vector3, color: Color, parent: Node3D = null, emissive := 0.0, alpha := 1.0) -> MeshInstance3D:
+	var m := SphereMesh.new()
+	m.radius = r
+	m.height = r * 2.0
+	m.radial_segments = 24
+	m.rings = 12
+	return add_mesh(m, pos, color, parent, emissive, alpha)

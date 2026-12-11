@@ -1,0 +1,25 @@
+# Godot 4
+.godot/
+.import/
+*.translation
+export.cfg
+export_credentials.cfg
+export_presets.cfg
+*.tmp
+*.log
+# Builds
+/build/
+/dist/
+*.exe
+*.pck
+*.apk
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# Future GDExtension build output
+*.so
+*.dll
+*.dylib
+.sconsign.dblite
