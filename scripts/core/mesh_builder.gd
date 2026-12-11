@@ -164,3 +164,46 @@ static func fin(length: float, root_chord: float, taper: float, sweep: float, th
 		mb.quad(top[i], bot[i], bot[j], top[j])
 		mb.quad(top[j], bot[j], bot[i], top[i])
 	return mb.commit()
+
+
+## Tapered limb segment between two arbitrary local points (smooth normals) - used for the
+## articulated spider-bot legs, struts and antennae.
+static func limb(a: Vector3, b: Vector3, r_a: float, r_b: float, segments := 8) -> ArrayMesh:
+	var mb := MeshBuilder.new()
+	var axis := b - a
+	var len := axis.length()
+	if len < 1e-5:
+		return mb.commit()
+	var dir := axis / len
+	var ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+	var u := dir.cross(ref).normalized()
+	var v := dir.cross(u).normalized()
+	var slope := (r_a - r_b) / len
+	for i in segments:
+		var a0 := TAU * i / segments
+		var a1 := TAU * (i + 1) / segments
+		var d0 := u * cos(a0) + v * sin(a0)
+		var d1 := u * cos(a1) + v * sin(a1)
+		var n0 := (d0 + dir * slope).normalized()
+		var n1 := (d1 + dir * slope).normalized()
+		var p0 := a + d0 * r_a
+		var p1 := a + d1 * r_a
+		var q0 := b + d0 * r_b
+		var q1 := b + d1 * r_b
+		mb.tri(p0, q0, q1, [n0, n0, n1])
+		mb.tri(p0, q1, p1, [n0, n1, n1])
+		mb.tri(q0, b, q1)
+		mb.tri(p0, p1, a)
+	return mb.commit()
+
+
+## Articulated multi-segment leg: hip -> knee -> ankle -> foot claw, merged into one mesh.
+static func articulated_leg(hip: Vector3, knee: Vector3, ankle: Vector3, foot: Vector3, thickness := 0.18) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.append_from(limb(hip, knee, thickness * 1.3, thickness), 0, Transform3D.IDENTITY)
+	st.append_from(limb(knee, ankle, thickness, thickness * 0.7), 0, Transform3D.IDENTITY)
+	st.append_from(limb(ankle, foot, thickness * 0.7, thickness * 0.15), 0, Transform3D.IDENTITY)
+	for j in [knee, ankle]:
+		st.append_from(beveled_box(Vector3.ONE * thickness * 2.4, thickness * 0.4), 0, Transform3D(Basis.IDENTITY, j))
+	return st.commit()

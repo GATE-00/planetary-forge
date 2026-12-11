@@ -13,15 +13,20 @@ const TABS := {
 		["Extractor", "build", B.MASS_EXTRACTOR], ["Storage", "build", B.MASS_STORAGE],
 		["Power Gen", "build", B.POWER_GENERATOR], ["Fort Wall", "build", B.WALL]],
 	"ADVANCED": [
-		["Smelter", "build", B.PROCESSOR], ["Factory", "build", B.FACTORY],
+		["Smelter", "build", B.PROCESSOR], ["Fabricator", "build", B.FABRICATOR], ["Monolith", "build", B.MONOLITH],
 		["Point Defense", "build", B.POINT_DEFENSE], ["Shield Gen", "build", B.SHIELD_GENERATOR]],
+	"PRODUCTION": [
+		["Barracks", "factory", 0], ["Vehicle Fac.", "factory", 1], ["Airfield", "factory", 2],
+		["Shipyard", "factory", 3], ["Logi Depot", "factory", 4]],
 	"LOGISTICS": [
-		["Logistics Link", "link", 0], ["Delete Selected", "delete", 0]],
+		["Metal Route", "link", 0], ["Upgrade Extr.", "upgrade", 0], ["Delete Selected", "delete", 0]],
+	"UNITS": [
+		["Infantry Bn", "unit", "infantry"], ["Tank", "unit", "tank"], ["Spider Bot", "unit", "spider"],
+		["VTOL Gunship", "unit", "air"], ["Frigate", "unit", "naval"]],
 	"EXPERIMENTALS": [
-		["Forge Titan", "unit", "titan"], ["Tank", "unit", "tank"],
-		["Infantry Bn", "unit", "infantry"], ["Skirmish Targets", "skirmish", 0]],
+		["Forge Titan", "unit", "titan"], ["Skirmish Targets", "skirmish", 0]],
 }
-const TAB_COLORS := {"BASIC": Palette.GREEN, "ADVANCED": Palette.CYAN, "LOGISTICS": Palette.CYAN, "EXPERIMENTALS": Palette.AMBER}
+const TAB_COLORS := {"BASIC": Palette.GREEN, "ADVANCED": Palette.CYAN, "LOGISTICS": Palette.CYAN, "PRODUCTION": Palette.AMBER, "UNITS": Palette.GREEN, "EXPERIMENTALS": Palette.AMBER}
 
 var main: Node
 var econ_label: RichTextLabel
@@ -48,6 +53,11 @@ var _timer := 0.0
 var _rate_timer := 0.0
 var _prev_totals := {}
 var _rates := {}
+var world_label: RichTextLabel
+var faction_panel: PanelContainer
+var faction_text: RichTextLabel
+var faction_buttons: Array[Button] = []
+var shown_faction := 0
 
 
 # ---- styling ---------------------------------------------------------------------------
@@ -130,6 +140,8 @@ func setup(m: Node) -> void:
 	_build_card(root)
 	_build_build_panel(root)
 	_build_multiplayer(root)
+	_build_world(root)
+	_build_factions(root)
 	_refresh()
 
 
@@ -150,9 +162,11 @@ func _build_top(root: Control) -> void:
 	econ_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	econ_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row1.add_child(econ_label)
-	var cams := ["1 Infantry", "2 Tank", "3 Base", "4 Titan", "5 Orbit"]
+	var cams := ["1 Infantry", "2 Tank", "3 Base", "4 Titan", "5 Orbit", "6 Ridge"]
 	for i in cams.size():
 		_btn(row1, cams[i], func(): main.focus_preset(i + 1), "Camera focus (hotkey %d)" % (i + 1))
+	var fb := _btn(row1, "FACTIONS", func(): faction_panel.visible = not faction_panel.visible, "Inspect the 4 factions and pick yours")
+	fb.add_theme_color_override("font_color", Palette.GREEN)
 	var mp := _btn(row1, "MULTIPLAYER / SERVERS", func(): mp_panel.visible = not mp_panel.visible, "Host a server or browse open servers")
 	mp.add_theme_color_override("font_color", Palette.AMBER)
 	var row2 := HBoxContainer.new()
@@ -198,7 +212,7 @@ func _build_card(root: Control) -> void:
 func _build_build_panel(root: Control) -> void:
 	var p := PanelContainer.new()
 	root.add_child(p)
-	_place(p, 0.5, 1, 0.5, 1, -250, -126, 330, -10)
+	_place(p, 0.5, 1, 0.5, 1, -300, -126, 400, -10)
 	var vb := VBoxContainer.new()
 	p.add_child(vb)
 	var tabs := HBoxContainer.new()
@@ -236,9 +250,13 @@ func _select_tab(t: String) -> void:
 func _activate(item: Array) -> void:
 	match item[1]:
 		"build": main.begin_placing(item[2])
+		"factory": main.begin_placing(B.FACTORY, item[2])
 		"unit": main.begin_placing_unit(item[2])
 		"link": main.begin_link_mode()
 		"delete": main.delete_selected()
+		"upgrade":
+			if main.selected is MassExtractor:
+				main.selected.upgrade()
 		"skirmish": main.request_command({"type": "skirmish"})
 
 
@@ -344,7 +362,7 @@ func _process(delta: float) -> void:
 
 func _update_rates(dt: float) -> void:
 	var t: Dictionary = main.manager.totals()
-	for k in [ResourceTypes.Kind.RAW_ORE, ResourceTypes.Kind.REFINED_MASS, ResourceTypes.Kind.COMPONENTS]:
+	for k in [ResourceTypes.Kind.RAW_METAL_ORE, ResourceTypes.Kind.REFINED_METAL, ResourceTypes.Kind.ALLOY_COMPONENTS]:
 		if _prev_totals.has(k):
 			var r: float = (t[k] - _prev_totals[k]) / dt
 			_rates[k] = lerpf(_rates.get(k, r), r, 0.5)
@@ -364,10 +382,10 @@ func _refresh() -> void:
 	var t: Dictionary = m.totals()
 	var eff: float = m.energy_satisfaction * 100.0
 	var eff_col := "#46e07a" if eff >= 99.0 else ("#ffb830" if eff >= 60.0 else "#ff5a4a")
-	econ_label.text = "[color=#ffb830]ORE[/color] %d %s   [color=#38d9ff]MASS[/color] %d %s   [color=#ffe066]COMP[/color] %d %s   [color=#ffe066]POWER[/color] %d/%d  [color=%s]GRID %d%%[/color]" % [
-		t[ResourceTypes.Kind.RAW_ORE], _rate_text(ResourceTypes.Kind.RAW_ORE),
-		t[ResourceTypes.Kind.REFINED_MASS], _rate_text(ResourceTypes.Kind.REFINED_MASS),
-		t[ResourceTypes.Kind.COMPONENTS], _rate_text(ResourceTypes.Kind.COMPONENTS),
+	econ_label.text = "[color=#ffb830]ORE[/color] %d %s   [color=#38d9ff]METAL[/color] %d %s   [color=#ffe066]ALLOY[/color] %d %s   [color=#ffe066]POWER[/color] %d/%d  [color=%s]GRID %d%%[/color]" % [
+		t[ResourceTypes.Kind.RAW_METAL_ORE], _rate_text(ResourceTypes.Kind.RAW_METAL_ORE),
+		t[ResourceTypes.Kind.REFINED_METAL], _rate_text(ResourceTypes.Kind.REFINED_METAL),
+		t[ResourceTypes.Kind.ALLOY_COMPONENTS], _rate_text(ResourceTypes.Kind.ALLOY_COMPONENTS),
 		m.energy_demand, m.energy_supply, eff_col, eff]
 	var s: SimScheduler = m.scheduler
 	var unit_count := 0
@@ -377,6 +395,7 @@ func _refresh() -> void:
 	stats_label.text = "UNITS %d  STRUCTURES %d  |  CPU CORES %d  PARALLEL %.2f ms  JOBS %d  |  FPS %d" % [
 		unit_count, m.buildings.size(), s.core_count, s.last_parallel_ms, s.total_jobs_run, Engine.get_frames_per_second()]
 	badge.visible = main.strategic_mode
+	_refresh_world()
 	if main.placing_unit != "":
 		tool_label.text = "Placing unit: %s (click planet, Esc cancels)" % main.placing_unit
 	elif main.placing_type >= 0:
@@ -422,3 +441,87 @@ func _refresh_card() -> void:
 		else:
 			out.append(ln.replace("[", "(").replace("]", ")"))
 	card_text.text = "\n".join(out)
+
+
+# ---- planet seed / biome / weather readout + switcher ------------------------------------------
+
+func _build_world(root: Control) -> void:
+	var p := PanelContainer.new()
+	root.add_child(p)
+	_place(p, 0, 0, 0, 0, 10, 70, 330, 160)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 3)
+	p.add_child(vb)
+	world_label = RichTextLabel.new()
+	world_label.bbcode_enabled = true
+	world_label.fit_content = true
+	world_label.scroll_active = false
+	world_label.add_theme_font_size_override("normal_font_size", 12)
+	vb.add_child(world_label)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 4)
+	vb.add_child(hb)
+	_btn(hb, "Climate >", func(): main.request_planet(main.planet.planet_seed, (main.planet.preset + 1) % PlanetGenerator.PRESET_NAMES.size()),
+			"Cycle Temperate / Arctic / Desert / Storm")
+	_btn(hb, "New Seed", func(): main.request_planet(int(hash(main.planet.planet_seed + 7919)) % 100000, main.planet.preset),
+			"Regenerate a new deterministic planet")
+	_btn(hb, "Weather >", func(): main.weather.cycle_weather(), "Cycle Clear / Rain / Snow / Sandstorm")
+	_btn(hb, "Auto", func(): main.weather.auto_mode = true, "Weather follows the biome under the camera")
+
+
+func _refresh_world() -> void:
+	if world_label == null or main.planet == null:
+		return
+	var pl: Planet = main.planet
+	var focus: Vector3 = main.camera.focus_dir
+	world_label.text = "[color=#46e07a]SEED[/color] %d  [color=#38d9ff]%s[/color]  42 km²\n[color=#8fb3cc]Terrain[/color] %s  [color=#8fb3cc]Biome[/color] %s\n[color=#8fb3cc]Weather[/color] %s%s" % [
+		pl.planet_seed, PlanetGenerator.PRESET_NAMES[pl.preset].to_upper(), pl.terrain_name(focus), pl.biome_name(focus),
+		main.weather.weather_name(), " (auto)" if main.weather.auto_mode else ""]
+
+
+# ---- faction inspector -------------------------------------------------------------------------
+
+func _build_factions(root: Control) -> void:
+	faction_panel = PanelContainer.new()
+	root.add_child(faction_panel)
+	_place(faction_panel, 0, 0, 0, 0, 10, 168, 470, 560)
+	faction_panel.visible = false
+	var vb := VBoxContainer.new()
+	faction_panel.add_child(vb)
+	var title := Label.new()
+	title.text = "FACTIONS  (pick yours: sets your metal logistics system)"
+	title.add_theme_color_override("font_color", Palette.GREEN)
+	vb.add_child(title)
+	var hb := HBoxContainer.new()
+	vb.add_child(hb)
+	for f in FactionDatabase.factions():
+		var id: int = f.id
+		var b := _btn(hb, f.name.split(" ")[0].to_upper(), func(): show_faction(id), f.tagline)
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		faction_buttons.append(b)
+	faction_text = RichTextLabel.new()
+	faction_text.bbcode_enabled = true
+	faction_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	faction_text.add_theme_font_size_override("normal_font_size", 12)
+	vb.add_child(faction_text)
+	_btn(vb, "Play as this faction", func(): main.set_player_faction(shown_faction))
+	show_faction(0)
+
+
+func show_faction(id: int) -> void:
+	shown_faction = id
+	for i in faction_buttons.size():
+		faction_buttons[i].set_pressed_no_signal(i == id)
+	var f: Dictionary = FactionDatabase.get_faction(id)
+	var acc: Color = f.palette.accent
+	var lines: Array[String] = []
+	lines.append("[color=#%s][b]%s[/b][/color] - %s%s" % [acc.to_html(false), f.name.to_upper(), f.tagline,
+			"  [color=#46e07a](YOU)[/color]" if main != null and main.player_faction == id else ""])
+	lines.append("[color=#8fb3cc]%s[/color]" % f.theme)
+	lines.append("[color=#ffb830]Logistics:[/color] %s" % FactionTypes.LOGISTICS_NAMES[f.logistics_mode])
+	for m in f.mechanics:
+		lines.append(" - " + m)
+	for t in FactionDatabase.tier_highlights(id):
+		lines.append("[color=#38d9ff]%s[/color]" % t)
+	faction_text.text = "\n".join(lines)

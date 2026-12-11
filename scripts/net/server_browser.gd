@@ -28,7 +28,7 @@ var _http: HTTPRequest
 
 static func serialize_packet(info: Dictionary) -> PackedByteArray:
 	var clean := {}
-	for k in ["name", "host", "port", "players", "max_players", "planet_radius", "version", "map_name"]:
+	for k in ["name", "host", "port", "players", "max_players", "planet_radius", "version", "map_name", "planet_seed", "planet_preset"]:
 		if info.has(k):
 			clean[k] = info[k]
 	return (MAGIC + JSON.stringify(clean)).to_utf8_buffer()

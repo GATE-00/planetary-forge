@@ -19,6 +19,9 @@ signal connection_failed
 var server_name := "Planetary Forge Server"
 var map_name := "Prototype Planet"
 var planet_radius := 1828.18
+## Every peer regenerates the identical planet from these two ints (no terrain on the wire).
+var planet_seed := 1337
+var planet_preset := 0
 var port := DEFAULT_PORT
 var max_players := 8
 var is_host := false
@@ -103,7 +106,7 @@ func player_count() -> int:
 func get_server_info(host_address := "") -> Dictionary:
 	return {"name": server_name, "host": host_address, "port": port, "players": player_count(),
 			"max_players": max_players, "planet_radius": planet_radius, "version": VERSION,
-			"map_name": map_name}
+			"map_name": map_name, "planet_seed": planet_seed, "planet_preset": planet_preset}
 
 
 # ---- commands ---------------------------------------------------------------------

@@ -52,8 +52,8 @@ func sim_tick(dt: float) -> void:
 
 func _ready() -> void:
 	add_cylinder(2.0, 3.8, 4.0, Vector3(0, 2, 0), Palette.OBSIDIAN)
-	add_torus(2.4, 3.0, Vector3(0, 4.2, 0), Palette.CYAN, null, 4.0)
-	add_sphere(1.6, Vector3(0, 6.0, 0), Palette.CYAN, null, 6.0)
+	add_torus(2.4, 3.0, Vector3(0, 4.2, 0), Palette.CYAN, null, 2.0)
+	add_sphere(1.6, Vector3(0, 6.0, 0), Palette.CYAN, null, 3.0)
 	dome = add_shield_dome(DOME_RADIUS, Vector3(0, 0, 0))
 
 

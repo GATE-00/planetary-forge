@@ -100,14 +100,14 @@ func _spawn_tracer(u: UnitBase) -> void:
 
 func _ready() -> void:
 	add_cylinder(2.6, 3.2, 3.0, Vector3(0, 1.5, 0), Palette.GUNMETAL)
-	add_torus(2.4, 2.8, Vector3(0, 3.1, 0), Palette.CYAN, null, 3.0)
+	add_torus(2.4, 2.8, Vector3(0, 3.1, 0), Palette.CYAN, null, 1.5)
 	head = Node3D.new()
 	head.position = Vector3(0, 4.0, 0)
 	visual_root().add_child(head)
 	add_box(Vector3(3, 2, 3.4), Vector3.ZERO, Palette.OLIVE_STEEL, head)
 	barrel = add_cylinder(0.3, 0.3, 4.5, Vector3(0, 0.2, -3.2), Palette.OBSIDIAN, head)
 	barrel.rotation.x = PI / 2.0
-	add_torus(0.25, 0.5, Vector3(0, 0.2, -5.4), Palette.AMBER, head, 4.0).rotation.x = PI / 2.0
+	add_torus(0.25, 0.5, Vector3(0, 0.2, -5.4), Palette.AMBER, head, 2.0).rotation.x = PI / 2.0
 
 
 func info_lines() -> Array[String]:

@@ -6,9 +6,18 @@ extends Node3D
 
 signal died(unit: UnitBase)
 signal damaged(unit: UnitBase, amount: float)
+## Emitted when a move order runs into terrain this unit's domain cannot cross.
+signal movement_blocked(unit: UnitBase, dir: Vector3)
 
 enum ScaleTier { INFANTRY_BATTALION, VEHICLE, STRUCTURE, EXPERIMENTAL }
 const TIER_NAMES := ["Infantry Battalion", "Vehicle", "Structure", "Experimental"]
+## Movement domain (see Planet.can_unit_traverse):
+##   LAND       plains / forest / hills (mountains only with can_climb_mountains)
+##   AIR        everything, at cruise altitude
+##   SEA        shallow + deep sea only
+##   AMPHIBIOUS land (not mountains) + shallow + deep sea
+enum UnitDomain { LAND, AIR, SEA, AMPHIBIOUS }
+const DOMAIN_NAMES := ["Land", "Air", "Sea", "Amphibious"]
 
 var display_name := "Unit"
 var tier: ScaleTier = ScaleTier.VEHICLE
@@ -24,6 +33,13 @@ var shield_recharge := 0.0       ## per second
 var move_speed := 8.0
 var move_target: Variant = null  ## Vector3 on planet surface, or null
 var heading := 0.0
+var domain: int = UnitDomain.LAND
+## Only Zephyr Collective spider bots: LAND units that may cross impassable MOUNTAINS.
+var can_climb_mountains := false
+## Height above the terrain / sea surface (AIR units cruise; ground and sea units sit at 0).
+var cruise_altitude := 0.0
+var faction_id: int = FactionTypes.FactionId.TERRAN_VANGUARD
+var blocked := false
 var planet: Planet
 ## Optional hook: Callable(unit, amount) -> remaining damage (set by ResourceManager for shield domes).
 var damage_filter: Callable = Callable()
@@ -59,10 +75,22 @@ func reset_stats() -> void:
 	shield = max_shield
 
 
+func surface_offset() -> float:
+	return cruise_altitude if domain == UnitDomain.AIR else 0.0
+
+
 func place_on_planet(p: Planet, pos: Vector3) -> void:
 	planet = p
-	position = p.snap_to_surface(pos)
+	position = p.snap_to_surface(pos, surface_offset())
 	orient_up()
+
+
+func faction_name() -> String:
+	return FactionTypes.faction_name(faction_id)
+
+
+func domain_name() -> String:
+	return DOMAIN_NAMES[domain]
 
 
 func orient_up() -> void:
@@ -86,7 +114,15 @@ func step_move(dt: float) -> bool:
 		return false
 	var target: Vector3 = move_target
 	var old := position
-	position = SimScheduler.steer_point(position, target, move_speed * dt, planet.radius)
+	var step := move_speed * planet.terrain_speed_multiplier(self, position) * dt
+	var next := SimScheduler.steer_point(position, target, step, planet.radius)
+	if not planet.can_unit_traverse(self, next):
+		blocked = true
+		move_target = null
+		movement_blocked.emit(self, next.normalized())
+		return false
+	blocked = false
+	position = planet.snap_to_surface(next, surface_offset())
 	var delta := position - old
 	if delta.length_squared() > 1e-8:
 		var local := planet.get_surface_basis(position).inverse() * delta
@@ -132,6 +168,8 @@ func info_lines() -> Array[String]:
 	lines.append("%s  [%s]" % [display_name, tier_name()])
 	lines.append("Scale: %.1f m" % scale_meters)
 	lines.append("HP: %d / %d   Armor: %d" % [roundi(hp), roundi(max_hp), roundi(armor)])
+	lines.append("Faction: %s   Domain: %s%s" % [faction_name(), domain_name(),
+			"  (mountain climber)" if can_climb_mountains else ""])
 	if max_shield > 0.0:
 		lines.append("Shield: %d / %d" % [roundi(shield), roundi(max_shield)])
 	return lines

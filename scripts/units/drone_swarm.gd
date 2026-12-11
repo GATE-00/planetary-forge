@@ -5,7 +5,7 @@ extends Node3D
 
 var planet: Planet
 var scheduler: SimScheduler
-var altitude := 24.0
+var altitude := 32.0   ## above the datum; clears the 6 m start plateau
 var count := 0
 var positions := PackedVector3Array()
 var targets := PackedVector3Array()
@@ -23,8 +23,8 @@ func setup(p: Planet, sched: SimScheduler, n: int, around: Vector3) -> void:
 	targets.resize(n)
 	speeds.resize(n)
 	for i in n:
-		positions[i] = _random_near(around, 260.0)
-		targets[i] = _random_near(around, 260.0)
+		positions[i] = _random_near(around, 170.0)
+		targets[i] = _random_near(around, 170.0)
 		speeds[i] = _rng.randf_range(10.0, 30.0)
 	_build_mesh()
 
@@ -43,7 +43,7 @@ func _build_mesh() -> void:
 	_mm.instance_count = count
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = _mm
-	mmi.material_override = UnitBase.make_material(Palette.AMBER, 0.45)
+	mmi.material_override = UnitBase.make_material(Palette.AMBER, 0.35)
 	add_child(mmi)
 	_commit()
 
@@ -52,7 +52,7 @@ func step(dt: float) -> void:
 	positions = scheduler.steer_batch(positions, targets, speeds, dt, planet.radius + altitude)
 	for i in count:
 		if (positions[i] - targets[i]).length_squared() < 4.0:
-			targets[i] = _random_near(positions[i], 260.0)
+			targets[i] = _random_near(positions[i], 170.0)
 	_commit()
 
 

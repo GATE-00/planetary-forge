@@ -7,7 +7,7 @@ var _frame := 0
 var _main: Node
 # [file name, camera preset]
 # [file name, camera preset, optional explicit zoom override]
-var _shots := [["base", 3, 0.0], ["forge_titan", 4, 0.0], ["strategic_crt", 5, 760.0], ["orbit", 5, 0.0], ["infantry", 1, 0.0], ["tank", 2, 0.0]]
+var _shots := [["base", 3, 0.0], ["forge_titan", 4, 0.0], ["strategic_crt", 5, 760.0], ["terrain_biomes", 6, 0.0], ["orbit", 5, 0.0], ["infantry", 1, 0.0], ["tank", 2, 0.0]]
 var _idx := 0
 var _out := "/tmp/shots"
 

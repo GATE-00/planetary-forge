@@ -53,7 +53,7 @@ func _ready() -> void:
 	for i in 3:
 		add_custom(MeshBuilder.beveled_box(Vector3(0.8, 0.3, 0.5), 0.05), Vector3((i - 1) * 0.95, 1.2, -3.25), trim_mat)
 	for sx in [-1.0, 1.0]:
-		add_box(Vector3(0.3, 0.12, 0.1), Vector3(sx * 1.25, 1.55, -3.05), Color(1, 0.95, 0.8), null, 4.0)
+		add_box(Vector3(0.3, 0.12, 0.1), Vector3(sx * 1.25, 1.55, -3.05), Color(1, 0.95, 0.8), null, 2.0)
 	# engine deck vents (rear)
 	add_custom(MeshBuilder.beveled_box(Vector3(2.4, 0.12, 1.4), 0.03), Vector3(0, 1.72, 2.3), dark_mat)
 	for i in 4:

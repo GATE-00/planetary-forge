@@ -1,10 +1,12 @@
 class_name ResourceNode
 extends Node3D
-## A mass deposit or energy vent embedded in the planet surface.
+## A metal deposit (land or offshore/seabed) or an energy vent embedded in the planet surface.
+## Offshore deposits sit on the sea surface and can only be tapped by offshore extractor
+## platforms, so naval/coastal expansion matters.
 
-enum NodeKind { MASS_DEPOSIT, ENERGY_VENT }
+enum NodeKind { METAL_DEPOSIT, ENERGY_VENT, OFFSHORE_METAL_DEPOSIT }
 
-var node_kind: NodeKind = NodeKind.MASS_DEPOSIT
+var node_kind: NodeKind = NodeKind.METAL_DEPOSIT
 var richness := 1.0
 var claimed_by: Node = null
 var planet: Planet
@@ -20,8 +22,20 @@ static func create(p: Planet, kind: NodeKind, pos: Vector3, rich := 1.0) -> Reso
 	return n
 
 
+func is_metal() -> bool:
+	return node_kind == NodeKind.METAL_DEPOSIT or node_kind == NodeKind.OFFSHORE_METAL_DEPOSIT
+
+
+func is_offshore() -> bool:
+	return node_kind == NodeKind.OFFSHORE_METAL_DEPOSIT
+
+
 func _ready() -> void:
-	var mi_color := Color(0.2, 0.75, 0.8) if node_kind == NodeKind.MASS_DEPOSIT else Color(1.0, 0.45, 0.1)
+	var mi_color := Color(1.0, 0.45, 0.1)
+	if node_kind == NodeKind.METAL_DEPOSIT:
+		mi_color = Color(0.2, 0.75, 0.8)
+	elif node_kind == NodeKind.OFFSHORE_METAL_DEPOSIT:
+		mi_color = Color(0.25, 0.55, 1.0)
 	var root_scale := Node3D.new()
 	root_scale.scale = Vector3.ONE * 0.5
 	add_child(root_scale)
@@ -42,4 +56,4 @@ func _ready() -> void:
 
 
 func kind_label() -> String:
-	return "Mass Deposit" if node_kind == NodeKind.MASS_DEPOSIT else "Energy Vent"
+	return ["Metal Deposit", "Energy Vent", "Offshore Metal Deposit"][node_kind]

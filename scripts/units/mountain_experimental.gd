@@ -56,12 +56,12 @@ func _leg(sx: float, sz: float) -> void:
 	var knee_guard := armor_box(Vector3(17, 13, 8), knee + Vector3(sx * 4.0, 2.0, sz * 9.0), _gunmetal, side, 1.2)
 	knee_guard.rotation.x = -sz * 0.35
 	add_custom(_sphere_mesh(6.5), knee, _obsidian, side)
-	add_torus(6.6, 7.6, knee, Palette.CYAN, side, 2.5).rotation.z = PI / 2.0
+	add_torus(6.6, 7.6, knee, Palette.CYAN, side, 1.2).rotation.z = PI / 2.0
 	# lower greave: tapered, wider at the knee, narrow at the ankle
 	var greave := add_custom(MeshBuilder.tapered_box(Vector2(8, 9), Vector2(14, 15), knee.distance_to(ankle)), (knee + ankle) * 0.5, _obsidian, side)
 	greave.basis = Basis(Quaternion(Vector3.UP, (knee - ankle).normalized()))
 	# shin accent strip
-	var strip := add_box(Vector3(1.2, knee.distance_to(ankle) * 0.7, 0.6), (knee + ankle) * 0.5 + Vector3(sx * 5.0, 0, sz * 7.5), Palette.CYAN, side, 3.0)
+	var strip := add_box(Vector3(1.2, knee.distance_to(ankle) * 0.7, 0.6), (knee + ankle) * 0.5 + Vector3(sx * 5.0, 0, sz * 7.5), Palette.CYAN, side, 1.5)
 	strip.basis = Basis(Quaternion(Vector3.UP, (knee - ankle).normalized()))
 	# foot: beveled, with toe plate
 	armor_box(Vector3(20, 7, 30), ankle + Vector3(sx * 1.0, -5.5, sz * 4.0), _gunmetal, side, 1.5)
@@ -97,12 +97,12 @@ func _arm_cannon(sx: float) -> void:
 	# muzzle brake + glowing muzzle ring / vent strips
 	var brake := add_custom(MeshBuilder.tapered_cylinder(4.6, 4.2, 5.0, 18), Vector3(0, -8.0, -79.0), _obsidian, mount)
 	brake.rotation.x = PI / 2.0
-	var muzzle := add_torus(3.0, 4.4, Vector3(0, -8.0, -81.8), Palette.CYAN, mount, 5.0)
+	var muzzle := add_torus(3.0, 4.4, Vector3(0, -8.0, -81.8), Palette.CYAN, mount, 2.5)
 	muzzle.rotation.x = PI / 2.0
 	for sy in [-1.0, 1.0]:
-		add_box(Vector3(0.6, 0.8, 26.0), Vector3(sx * 6.6, -8.0 + sy * 3.5, -46.0), Palette.AMBER, mount, 3.5)
+		add_box(Vector3(0.6, 0.8, 26.0), Vector3(sx * 6.6, -8.0 + sy * 3.5, -46.0), Palette.AMBER, mount, 1.8)
 	# under-barrel sensor
-	add_sphere(1.6, Vector3(0, -14.5, -28.0), Palette.CYAN, mount, 4.0)
+	add_sphere(1.6, Vector3(0, -14.5, -28.0), Palette.CYAN, mount, 2.0)
 
 
 func _wing_array() -> void:
@@ -129,7 +129,7 @@ func _wing_array() -> void:
 		wing_fins.append(fin)
 		# glowing energy edge along the leading edge
 		var sweep := side * (6.0 + k * 8.0)
-		var edge := add_box(Vector3(0.8, length * 0.95, 2.4), Vector3(sweep * 0.5, length * 0.5, 0), Palette.CYAN if int(k * 3.0) % 2 == 0 else Palette.AMBER, pivot, 3.0)
+		var edge := add_box(Vector3(0.8, length * 0.95, 2.4), Vector3(sweep * 0.5, length * 0.5, 0), Palette.CYAN if int(k * 3.0) % 2 == 0 else Palette.AMBER, pivot, 1.5)
 		edge.rotation.z = -atan2(sweep, length)
 
 
@@ -171,9 +171,9 @@ func _ready() -> void:
 	# --- recessed chest reactor: white-cyan core inside a ring ---
 	var recess := add_custom(MeshBuilder.tapered_cylinder(11.0, 12.5, 4.0, 28), Vector3(0, 95.0, -24.0), _obsidian)
 	recess.rotation.x = PI / 2.0
-	reactor_ring = add_torus(8.5, 11.0, Vector3(0, 95.0, -26.0), cy, null, 4.0)
+	reactor_ring = add_torus(8.5, 11.0, Vector3(0, 95.0, -26.0), cy, null, 2.0)
 	reactor_ring.rotation.x = PI / 2.0
-	reactor_core = add_sphere(6.5, Vector3(0, 95.0, -26.5), Color(0.8, 0.97, 1.0), null, 6.0)
+	reactor_core = add_sphere(6.5, Vector3(0, 95.0, -26.5), Color(0.8, 0.97, 1.0), null, 2.6)
 	for i in 4:
 		var a := i * PI * 0.5 + PI * 0.25
 		add_box(Vector3(1.2, 5.0, 1.0), Vector3(cos(a) * 13.5, 95.0 + sin(a) * 13.5, -24.5), am, null, 3.0).rotation.z = -a
@@ -186,7 +186,7 @@ func _ready() -> void:
 	var crest := add_custom(MeshBuilder.fin(12.0, 10.0, 0.25, -6.0, 2.0), Vector3(0, 5.0, 2.0), _obsidian, head)
 	crest.rotation.x = -PI / 2.0
 	crest.rotation.y = PI / 2.0
-	add_box(Vector3(11.0, 1.3, 0.8), Vector3(0, 1.0, -9.0), cy, head, 6.0)      # visor slit
+	add_box(Vector3(11.0, 1.3, 0.8), Vector3(0, 1.0, -9.0), cy, head, 2.6)      # visor slit
 	for sx in [-1.0, 1.0]:
 		var cheek := armor_box(Vector3(3, 7, 12), Vector3(sx * 8.5, -1.0, -1.0), _obsidian, head, 0.6)
 		cheek.rotation.z = sx * 0.2
@@ -208,7 +208,7 @@ func _ready() -> void:
 			tube.rotation.x = PI / 2.0
 			add_sphere(0.7, Vector3(mx, my, -4.4), am, null, 3.0)
 		# sensor pod
-		add_sphere(2.4, Vector3(sx * 50.0, 121.0, -12.0), cy, null, 4.0)
+		add_sphere(2.4, Vector3(sx * 50.0, 121.0, -12.0), cy, null, 2.0)
 		_arm_cannon(sx)
 
 	_wing_array()

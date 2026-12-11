@@ -18,12 +18,15 @@ const B := BuildingBase.BuildingType
 ## [source type, [target types], bonus key, per-adjacent value, cap]
 const RULES := [
 	[B.MASS_STORAGE, [B.MASS_EXTRACTOR], "extraction", 0.125, 0.5],
-	[B.POWER_GENERATOR, [B.FACTORY, B.PROCESSOR], "production_speed", 0.15, 0.6],
-	[B.POWER_GENERATOR, [B.FACTORY, B.PROCESSOR], "energy_cost_reduction", 0.10, 0.4],
+	[B.POWER_GENERATOR, [B.FACTORY, B.PROCESSOR, B.FABRICATOR], "production_speed", 0.15, 0.6],
+	[B.POWER_GENERATOR, [B.FACTORY, B.PROCESSOR, B.FABRICATOR], "energy_cost_reduction", 0.10, 0.4],
+	[B.POWER_GENERATOR, [B.MASS_EXTRACTOR], "energy_cost_reduction", 0.10, 0.3],
+	[B.POWER_GENERATOR, [B.MONOLITH], "production_speed", 0.25, 1.0],
+	[B.POWER_GENERATOR, [B.MONOLITH], "energy_cost_reduction", 0.10, 0.4],
 	[B.POWER_GENERATOR, [B.SHIELD_GENERATOR], "shield_recharge", 0.20, 0.6],
 	[B.POWER_GENERATOR, [B.POINT_DEFENSE], "fire_rate", 0.15, 0.6],
 	[B.WALL, [B.POINT_DEFENSE, B.SHIELD_GENERATOR], "fortification", 0.15, 0.6],
-	[B.MASS_STORAGE, [B.FACTORY, B.PROCESSOR], "mass_cost_reduction", 0.10, 0.3],
+	[B.MASS_STORAGE, [B.FACTORY, B.PROCESSOR, B.FABRICATOR], "mass_cost_reduction", 0.10, 0.3],
 ]
 
 var planet: Planet
@@ -139,7 +142,7 @@ func _redraw() -> void:
 		var lane := float(seen.size() % 3) * 0.6
 		var pa: Vector3 = info.a.position
 		var pb: Vector3 = info.b.position
-		var h := planet.radius + 1.2 + lane * 0.5
+		var h := planet.get_elevation_at(pa.normalized()) + 1.2 + lane * 0.5
 		var prev := pa.normalized() * h
 		for s in range(1, 7):
 			var t := s / 6.0

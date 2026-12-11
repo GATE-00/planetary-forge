@@ -13,15 +13,40 @@ Renderer: **GL Compatibility** (works everywhere, including software GL for CI s
 
 ## 2. Spherical planet math (`scripts/planet/planet.gd`)
 
-The planet is a sphere centred on the world origin with radius **1828.18 m** — a **42 km²** surface (`surface_area_km2()` = `4π r² / 1e6`). The cube-sphere mesh uses 160 segments per face for a smooth horizon; the atmosphere halo sits at `radius * 1.03`. Everything on the surface is
-described by a position vector of length `radius`.
+The planet is a sphere centred on the world origin with radius **1828.18 m** (sea level) — a **42 km²** surface (`surface_area_km2()` = `4π r² / 1e6`). The cube-sphere mesh uses 192 segments per face, radially displaced by procedural terrain; the atmosphere halo sits at `radius * 1.03`.
 
-* `snap_to_surface(pos)` → `normalize(pos) * radius`
+* `snap_to_surface(pos, offset)` → `normalize(pos) * (get_elevation_at(pos) + offset)` — elevation is interpolated from the
+  same triangle grid that is rendered, so units sit exactly on the visible surface.
 * `get_surface_basis(pos)` → basis with +Y = outward normal, +X = east, −Z = north
 * `great_circle_distance(a, b)` → `R * atan2(|a×b|, a·b)` (numerically stable, exact)
 * `point_from_offset(origin, east, north)` → rotate along the great circle by `dist / R`
-* `ray_hit(origin, dir)` → analytic ray/sphere (no physics bodies needed for picking)
-* Mesh: cube-sphere `ArrayMesh`, shaded procedurally by `shaders/planet_surface.gdshader`.
+* `ray_hit(origin, dir)` → bounding-sphere entry + ray march against the heightfield (no physics bodies)
+* Mesh: cube-sphere `ArrayMesh` (padded grid → seam-free normals), shaded by `shaders/planet_surface.gdshader`
+  (vertex attributes: `COLOR.rgb` biome albedo, `COLOR.a` water depth, `UV.x` snow, `UV.y` start-plateau plating).
+
+### 2a. Procedural generation (`scripts/planet/planet_generator.gd`)
+
+`PlanetGenerator(seed, preset)` samples `FastNoiseLite` 3D noise on unit directions: fBm continents (+ preset `sea_bias`),
+ridged-multifractal mountain belts, moisture, temperature (latitude + elevation lapse + preset offset) and detail.
+`classify_terrain` → `DEEP_SEA` (< −14 m), `SHALLOW_SEA`, `PLAINS`, `FOREST` (moist & warm), `HILLS` (> 16 m or rolling),
+`MOUNTAINS` (ridge mask); `classify_biome` → 10 biomes. Presets `TEMPERATE / ARCTIC / DESERT / STORM` tune sea level,
+temperature, moisture and mountain density (Temperate ≈ 46 % sea, 19 % plains, 18 % hills, 11 % forest, 6 % mountains —
+see `tools/terrain_stats.gd`).
+
+* **Determinism**: everything derives from `(seed, preset, start sites)`. The 6 cube faces are generated in parallel on
+  `WorkerThreadPool`, each task with its **own generator clone** (FastNoiseLite isn't shared across threads); forest
+  scatter uses 16 chunks with a per-candidate hash RNG, so output is identical regardless of scheduling. Generated
+  heights/colours are cached statically per key (`Planet.clear_cache()`).
+* **Start sites**: `find_start_site` picks dry non-mountain land near the requested direction; `add_start_site` stamps a
+  flat 6 m plateau (95 m core, 150 m falloff) with a mountain ridge ~180 m north, a sea basin ~250 m south, a forest grove
+  and a hill, so every seed has a playable showcase base.
+* **Gameplay API**: `get_elevation_at`, `get_terrain_at`, `get_biome_at`, `terrain_speed_multiplier`,
+  `domain_can_traverse(domain, climbs, terrain)`, `can_unit_traverse(unit, dir)`, `can_build_at(dir, offshore)`.
+* `regenerate(seed, preset)` rebuilds the mesh + forests and `main.regenerate_planet` re-seats every entity and link
+  (host-authoritative `planet` command; `planet_seed/planet_preset` are in the server advert).
+* **Forests**: `ForestScatter` — one `MultiMeshInstance3D` of low-poly conifers tinted per biome/preset.
+* **Weather**: `WeatherSystem` — camera-local `CPUParticles3D` (rain / snow / sand), screen tint, storm lightning;
+  AUTO follows preset & the biome under the camera. Forests, weather and atmosphere are hidden in Strategic CRT mode.
 
 Units move with `SimScheduler.steer_point`, which rotates the position about `pos × target` — a great-circle step
 that stays on the sphere by construction.
@@ -37,6 +62,13 @@ that stays on the sphere by construction.
 | `STRUCTURE` | `BuildingBase` and all structures (footprint radius 1.5 – 4.5 m) | 5 – 11 |
 | `EXPERIMENTAL` | `MountainExperimental` ("Forge Titan", sculpted winged mech) | **60.0** |
 
+**Domains** (`UnitBase.UnitDomain`): `LAND` (plains/forest/hills; mountains only with `can_climb_mountains`), `AIR`
+(everything, flies at `cruise_altitude` above terrain), `SEA` (shallow/deep sea only), `AMPHIBIOUS` (all but mountains).
+`step_move` checks `Planet.can_unit_traverse` for every step, slows units on forest/hills/mountains and emits
+`movement_blocked` at an impassable edge. Prototypes: `SpiderBot` (Zephyr, 3.2 m, six articulated legs from
+`MeshBuilder.articulated_leg`, tripod gait, body tilts to the terrain normal, high-ground bonus), `AirUnit` (Wisp VTOL),
+`NavalUnit` (Trident Frigate, 32 m). Factions: see [FACTIONS.md](FACTIONS.md).
+
 `1.2 < 4.5 < buildings < 60` is enforced by tests. Meshes are authored on a `visual_root` child scaled by `visual_scale`, so world sizes match `scale_meters`. Buildings/units were shrunk to ~50 % of the first prototype while the planet grew ~11x, so the world reads as truly planetary.
 
 ## 4. Adjacency graph (`scripts/buildings/adjacency_system.gd`)
@@ -46,29 +78,33 @@ On every placement/removal the whole graph is recomputed (cheap at RTS building 
 
 | Source → Target | Bonus | Per source | Cap |
 |---|---|---|---|
-| Mass Storage → Mass Extractor | extraction | +12.5 % | +50 % |
-| Power Generator → Factory / Smelter | production speed | +15 % | +60 % |
-| Power Generator → Factory / Smelter | energy cost | −10 % | −40 % |
+| Metal Storage → Metal Extractor | extraction | +12.5 % | +50 % |
+| Power Generator → Metal Extractor | energy cost | −10 % | −30 % |
+| Power Generator → Helios Monolith | production speed / energy cost | +25 % / −10 % | +100 % / −40 % |
+| Power Generator → Factory / Smelter / Fabricator | production speed | +15 % | +60 % |
+| Power Generator → Factory / Smelter / Fabricator | energy cost | −10 % | −40 % |
 | Power Generator → Shield Generator | shield recharge | +20 % | +60 % |
 | Power Generator → Point Defense | fire rate | +15 % | +60 % |
 | Fortified Wall → Point Defense / Shield Generator | max HP / armor | +15 % | +60 % |
-| Mass Storage → Factory / Smelter | mass cost | −10 % | −30 % |
+| Metal Storage → Factory / Smelter / Fabricator | metal cost | −10 % | −30 % |
 
 Each building stores itemised `adjacency_details` for the inspector. Links are drawn as glowing conduits
 (amber = extraction, cyan = power/production/defense, green = fortification/cost) via one `MultiMesh`.
 
-## 5. Resource & logistics automation (`scripts/resources/`)
+## 5. Metal pipeline & faction logistics (`scripts/resources/`)
 
-`ResourceTypes`: `RAW_ORE`, `REFINED_MASS`, `COMPONENTS`, `ENERGY`.
+Full detail in [ECONOMY.md](ECONOMY.md). `ResourceTypes`: `RAW_METAL_ORE`, `REFINED_METAL`, `ALLOY_COMPONENTS`, `ENERGY`.
 
-`ResourceNode` (mass deposit / energy vent) → `MassExtractor` (ore, boosted by storages, pushes into adjacent
-storages round-robin) → `MassStorage` → `LogisticsLink` (surface-hugging conveyor with visible packets) →
-`ProcessorBuilding` (ore → refined mass → components) → `FactoryBuilding` (consumes components + mass + energy and
-emits units). `PowerGenerator`s feed a planetary energy grid; `ResourceManager` computes
-supply/demand and a satisfaction factor every step that scales all machines.
+`ResourceNode` (land / offshore metal deposit, energy vent) → `MassExtractor` (T1/T2/T3, offshore platforms) →
+`MassStorage` → `LogisticsLink` in the faction's `LogisticsMode` (**truck route**, **cargo airship**, **rail + freight train**)
+→ `ProcessorBuilding` (Smelter: ore → refined metal) → `ComponentFabricator` (metal → alloy components) →
+`FactoryBuilding` with a `FactoryRole` (BARRACKS / VEHICLE_FACTORY / AIRFIELD / SHIPYARD / LOGISTICS_DEPOT).
+Helios skips routes: `AllInOneMetalFacility` (Monolith) extracts, refines, fabricates and stores in one building and
+hands off to adjacent factories. Route validity is terrain-aware (`LogisticsLink.is_route_valid`: ground modes sample
+the great-circle path and reject mountains/sea; airships fly above the tallest terrain).
 
-`ResourceManager.step(dt)`: energy grid → building ticks → spawn packets → **one parallel batch advances every
-packet on every link** → deliver.
+`ResourceManager.step(dt)`: energy grid → building ticks → dispatch carriers → **one parallel batch advances every
+carrier on every route** → deliver.
 
 ## 6. Defense (`scripts/defense/`)
 
@@ -103,7 +139,8 @@ packet on every link** → deliver.
 * Worker jobs run **only on packed arrays** (`PackedVector3Array` positions/targets, `PackedFloat32Array` speeds /
   packet progress) with **zero SceneTree access**; each job writes its own result slot. Batches below
   `parallel_threshold` run inline.
-* Current parallel workloads: spherical steering of the 1 024-drone swarm, logistics packet progression.
+* Current parallel workloads: spherical steering of the drone swarm, logistics carrier progression, planet
+  face generation (6 tasks) and forest scatter (16 chunks).
 * Rendering is draw-call-light: `MultiMesh` for soldiers, packets, drones and adjacency conduits.
 * **Roadmap**: move steering / targeting / pathing into a C++20 GDExtension that operates on the same packed
   buffers (spatial hash for neighbour queries), and shard the sim by planet region.
@@ -123,14 +160,22 @@ packet on every link** → deliver.
   diamond = tank, double hexagon = experimental, square-in-circle = extractor, ring = resource node, filled square
   = storage, amber diamond/bolt = power, trapezoid = smelter/factory, crosshair = turret, cyan circle = shield,
   bar = wall, thin glowing lines = logistics).
+* Forests, weather particles/tint and the atmosphere are hidden as well; new symbols: spider (dot with six legs),
+  aircraft (delta), ship (hull), Monolith (gold triangle with a cyan core).
 * The HUD shows a `STRATEGIC CRT MODE (3D CULLED)` badge. Zooming below ≈211 m restores full 3D.
 
 ## 10. Visual direction
 
-See [`ART_DIRECTION.md`](ART_DIRECTION.md).
+See [`ART_DIRECTION.md`](ART_DIRECTION.md). Bloom is deliberately restrained: `main.gd` sets glow intensity **0.22**,
+bloom **0.04**, HDR threshold **1.35** (softlight blend) and every emissive goes through `Palette.emissive_energy`
+(×0.45, max 2.2) — power generators, storage, extractors and the Titan's reactor/cannons read as lit, not blown out.
 
 ## 11. Tests
 
-`tests/run_tests.gd` (run via `tests/run_tests.sh`) covers spherical math, scale hierarchy, adjacency (1–4 storages,
-caps, removal), resource chain, defense, scheduler, networking + server browser, camera, main scene, HUD and
-strategic CRT mode.
+`tests/run_tests.gd` (run via `tests/run_tests.sh`, 274 checks) covers spherical math, scale hierarchy, adjacency (1–4
+storages, caps, removal), the 3-stage resource chain, defense, scheduler, networking + server browser, camera, main
+scene, HUD, strategic CRT mode, **bloom limits**, **4 factions × T1–T5 × land/air/sea**, **generator determinism (same
+seed ⇒ same planet, incl. the threaded build)**, **all six terrain types present**, **LAND/AIR/SEA/AMPHIBIOUS
+passability** (tank stopped at the ridge, spider climbs it), **can_build_at**, spider/air/naval prototypes, extractor tiers
++ offshore deposits, **all 4 logistics modes** (route validity, rail > truck > airship throughput, Monolith hand-off),
+**factory roles** (each building produces its unit class; depots add carriers) and **presets → weather + CRT hiding**.

@@ -6,7 +6,7 @@ uniform vec4 rim_color : source_color = vec4(0.45, 0.72, 1.0, 1.0);
 uniform vec4 sun_tint : source_color = vec4(1.0, 0.72, 0.4, 1.0);
 uniform vec3 sun_dir_world = vec3(0.45, 0.6, 0.65);
 uniform float power : hint_range(0.5, 8.0) = 3.2;
-uniform float intensity : hint_range(0.0, 4.0) = 1.6;
+uniform float intensity : hint_range(0.0, 4.0) = 1.15;
 
 varying vec3 world_normal;
 

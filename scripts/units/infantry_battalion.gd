@@ -82,7 +82,7 @@ func _ready() -> void:
 	_visor_mm = visor
 	var vmi := MultiMeshInstance3D.new()
 	vmi.multimesh = visor
-	vmi.material_override = make_material(Palette.CYAN if team == 0 else Palette.AMBER, 4.0)
+	vmi.material_override = make_material(Palette.CYAN if team == 0 else Palette.AMBER, 2.0)
 	visual_root().add_child(vmi)
 	visual_root().add_child(mmi)
 	_update_soldiers()

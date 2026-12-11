@@ -3,9 +3,10 @@ extends UnitBase
 ## Base for every structure: footprint, item inventories, adjacency bonuses.
 
 enum BuildingType { MASS_EXTRACTOR, MASS_STORAGE, POWER_GENERATOR, PROCESSOR, FACTORY,
-		POINT_DEFENSE, SHIELD_GENERATOR, WALL }
-const TYPE_NAMES := ["Mass Extractor", "Mass Storage", "Power Generator", "Smelter",
-		"Factory", "Point Defense", "Shield Generator", "Fortified Wall"]
+		POINT_DEFENSE, SHIELD_GENERATOR, WALL, FABRICATOR, MONOLITH }
+const TYPE_NAMES := ["Metal Extractor", "Metal Storage", "Power Generator", "Smelter / Refinery",
+		"Land Factory", "Point Defense", "Shield Generator", "Fortified Wall", "Component Fabricator",
+		"Helios Monolith Facility"]
 
 var building_type: BuildingType = BuildingType.MASS_STORAGE
 var footprint_radius := 4.0
@@ -22,6 +23,8 @@ var adjacency_details: Array = []        ## [{source: BuildingBase, key, value}]
 var neighbors: Array = []                ## adjacent BuildingBase (set by AdjacencySystem)
 var energy_sat := 1.0                    ## 0..1 grid satisfaction (set by ResourceManager)
 var manager: Node = null
+## Offshore platforms (e.g. extractors on seabed deposits) may be built on SHALLOW/DEEP sea.
+var allow_offshore := false
 
 
 func _init() -> void:

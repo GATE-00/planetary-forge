@@ -13,6 +13,11 @@ const RED := Color("ff5a4a")
 const HUD_BG := Color("0f1620")
 const HUD_BORDER := Color("3a5570")
 
+## Emissive tone-down (bloom calm-down pass): every glow() energy is multiplied by this and capped,
+## so accents read as crisp lit panels instead of washed-out neon glare.
+const EMISSIVE_SCALE := 0.45
+const EMISSIVE_MAX := 2.2
+
 const METALLIC := 0.75
 const ROUGHNESS := 0.36
 
@@ -33,6 +38,10 @@ static func glow(color: Color, energy := 3.0) -> StandardMaterial3D:
 	m.albedo_color = color.darkened(0.5)
 	m.emission_enabled = true
 	m.emission = color
-	m.emission_energy_multiplier = energy
+	m.emission_energy_multiplier = emissive_energy(energy)
 	m.roughness = 0.4
 	return m
+
+
+static func emissive_energy(requested: float) -> float:
+	return minf(requested * EMISSIVE_SCALE, EMISSIVE_MAX)

@@ -10,7 +10,7 @@ uniform float seam_width : hint_range(0.0, 0.2) = 0.035;
 uniform float seam_depth : hint_range(0.0, 2.0) = 0.25;
 uniform float panel_variation : hint_range(0.0, 1.0) = 0.35;
 uniform vec4 rim_color : source_color = vec4(0.45, 0.7, 1.0, 1.0);
-uniform float rim_strength : hint_range(0.0, 2.0) = 0.35;
+uniform float rim_strength : hint_range(0.0, 2.0) = 0.22;
 uniform vec4 accent_color : source_color = vec4(0.22, 0.85, 1.0, 1.0);
 uniform float accent_energy : hint_range(0.0, 8.0) = 0.0;   // >0 turns seams/vents into glowing accents
 uniform float team_tint_amount : hint_range(0.0, 1.0) = 0.0;
@@ -75,5 +75,5 @@ void fragment() {
 	NORMAL = normalize(abs(det) * NORMAL - grad * 0.12);
 
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.5);
-	EMISSION = rim_color.rgb * fres * rim_strength * 0.6 + accent_color.rgb * seam * accent_energy;
+	EMISSION = rim_color.rgb * fres * rim_strength * 0.6 + accent_color.rgb * seam * accent_energy * 0.5;
 }

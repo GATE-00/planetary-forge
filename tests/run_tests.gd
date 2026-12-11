@@ -39,6 +39,15 @@ func _process(_delta: float) -> bool:
 	test_camera()
 	test_main_scene()
 	test_strategic_crt()
+	test_bloom()
+	test_factions()
+	test_planet_generation()
+	test_domains_and_passability()
+	test_spider_and_units()
+	test_metal_pipeline()
+	test_logistics_modes()
+	test_factory_roles()
+	test_weather_and_presets()
 	print("\nRESULT: %d passed, %d failed (Godot %s)" % [passed, failed, Engine.get_version_info().string])
 	for c in root.get_children():
 		c.free()
@@ -46,8 +55,10 @@ func _process(_delta: float) -> bool:
 	return true
 
 
+## Test planet: default seed with a start site (flat plateau, ridge, grove, sea) at the test origin.
 func make_planet() -> Planet:
 	var p := Planet.new()
+	p.add_start_site(Vector3(0, 0.3, 1.0))
 	root.add_child(p)
 	return p
 
@@ -87,7 +98,7 @@ func test_spherical_math() -> void:
 	var p := make_planet()
 	check(near(p.radius, 1828.18), "planet radius is 1828.18 m")
 	var snapped := p.snap_to_surface(Vector3(10, 400, -30))
-	check(near(snapped.length(), 1828.18), "snap_to_surface lands on radius")
+	check(near(snapped.length(), p.get_elevation_at(snapped)) and snapped.length() >= p.radius - 0.001, "snap_to_surface lands on terrain elevation (>= sea level)")
 	check(near(p.surface_normal(snapped).dot(snapped.normalized()), 1.0), "surface normal is radial")
 	var b := p.get_surface_basis(snapped)
 	check(near(b.y.dot(p.surface_normal(snapped)), 1.0) and near(b.x.dot(b.y), 0.0) and near(b.z.dot(b.y), 0.0), "surface basis orthogonal, +Y up")
@@ -99,7 +110,7 @@ func test_spherical_math() -> void:
 	var q := p.point_from_offset(a, 30.0, 40.0)
 	check(near(p.great_circle_distance(a, q), 50.0, 0.01), "point_from_offset travels exact distance")
 	var hit: Variant = p.ray_hit(Vector3(0, 0, 2500), Vector3(0, 0, -1))
-	check(hit != null and near((hit as Vector3).z, 1828.18), "ray_hit hits near pole")
+	check(hit != null and near((hit as Vector3).length(), p.get_elevation_at(hit), 0.05), "ray_hit hits the displaced terrain")
 	check(p.ray_hit(Vector3(0, 2400, 2500), Vector3(0, 0, -1)) == null, "ray_hit misses")
 	p.queue_free()
 
@@ -122,13 +133,13 @@ func test_scale_hierarchy() -> void:
 	var planet := make_planet()
 	tank.place_on_planet(planet, Vector3(0, 100, 100))
 	root.add_child(tank)
-	check(near(tank.position.length(), 1828.18), "unit snapped to surface")
+	check(near(tank.position.length(), planet.get_elevation_at(tank.position)), "unit snapped to terrain surface")
 	check(near(tank.transform.basis.y.dot(tank.position.normalized()), 1.0), "unit oriented radial-up")
 	tank.move_target = planet.snap_to_surface(Vector3(100, 0, 100))
 	var d0 := planet.great_circle_distance(tank.position, tank.move_target)
 	for i in 10:
 		tank.step_move(0.1)
-	check(planet.great_circle_distance(tank.position, tank.position) == 0.0 and near(tank.position.length(), 1828.18) , "moving unit stays on sphere")
+	check(planet.great_circle_distance(tank.position, tank.position) == 0.0 and near(tank.position.length(), planet.get_elevation_at(tank.position)), "moving unit stays on the terrain surface")
 	check(tank.move_target == null or planet.great_circle_distance(tank.position, tank.move_target) < d0, "unit moved toward target")
 	# damage: shield first then armor
 	titan.reset_stats()
@@ -215,23 +226,23 @@ func test_resource_chain() -> void:
 	mgr.auto_step = false
 	root.add_child(mgr)
 	var origin := Vector3(0, 0.3, 1.0)
-	var dep := ResourceNode.create(planet, ResourceNode.NodeKind.MASS_DEPOSIT, planet.point_from_offset(origin, 0, 0), 1.0)
+	var dep := ResourceNode.create(planet, ResourceNode.NodeKind.METAL_DEPOSIT, planet.point_from_offset(origin, 0, 0), 1.0)
 	root.add_child(dep)
 	mgr.register_resource_node(dep)
 	var ext := place(planet, MassExtractor.new(), 0, 0) as MassExtractor
 	check(ext.bind_nearest_deposit(mgr.resource_nodes), "extractor binds to deposit")
 	var store := place(planet, MassStorage.new(), 4.25, 0) as MassStorage
 	var smelter := place(planet, ProcessorBuilding.new(), 20, 0) as ProcessorBuilding
-	var store2 := place(planet, MassStorage.new(), 30, 0) as MassStorage
-	var fac := place(planet, FactoryBuilding.new(), 40, 0) as FactoryBuilding
-	var gen := place(planet, PowerGenerator.new(), 40, 7.5) as PowerGenerator
+	var store2 := place(planet, ComponentFabricator.new(), 30, 0) as ComponentFabricator
+	var fac := place(planet, FactoryBuilding.new(), 42, 0) as FactoryBuilding
+	var gen := place(planet, PowerGenerator.new(), 42, 7.5) as PowerGenerator
 	var adj := AdjacencySystem.new(planet)
 	root.add_child(adj)
 	for b in [ext, store, smelter, store2, fac, gen]:
 		mgr.register_building(b)
 		adj.register(b)
-	var l1 := LogisticsLink.create(planet, store, smelter, ResourceTypes.Kind.RAW_ORE)
-	var l2 := LogisticsLink.create(planet, smelter, store2, -1)
+	var l1 := LogisticsLink.create(planet, store, smelter, ResourceTypes.Kind.RAW_METAL_ORE)
+	var l2 := LogisticsLink.create(planet, smelter, store2, ResourceTypes.Kind.REFINED_METAL)
 	var l3 := LogisticsLink.create(planet, store2, fac, -1)
 	for l in [l1, l2, l3]:
 		root.add_child(l)
@@ -244,16 +255,16 @@ func test_resource_chain() -> void:
 		mgr.step(0.1)
 	check(ext.total_extracted > 100.0, "extractor produced ore (%.0f)" % ext.total_extracted)
 	check(l1.delivered_total > 10.0, "logistics delivered ore storage -> smelter (%.0f)" % l1.delivered_total)
-	check(smelter.total_mass > 5.0, "smelter produced refined mass (%.1f)" % smelter.total_mass)
-	check(smelter.total_components > 1.0, "smelter produced components (%.1f)" % smelter.total_components)
-	check(l2.delivered_total > 1.0 and l3.delivered_total > 1.0, "chain smelter -> storage -> factory delivered")
+	check(smelter.total_metal > 5.0, "stage 2: smelter refined RAW_METAL_ORE -> REFINED_METAL (%.1f)" % smelter.total_metal)
+	check(store2.total_components > 1.0, "stage 3: fabricator produced ALLOY_COMPONENTS (%.1f)" % store2.total_components)
+	check(l2.delivered_total > 1.0 and l3.delivered_total > 1.0, "trucks: smelter -> fabricator -> factory delivered")
 	check(built[0] >= 1, "factory built units from the chain (%d)" % built[0])
 	check(mgr.energy_supply >= 25.0 and mgr.energy_satisfaction > 0.99, "energy grid satisfied")
 	var t := mgr.totals()
 	check(t.has(ResourceTypes.Kind.ENERGY), "totals include energy")
 	# storage accept/capacity
 	var s := MassStorage.new()
-	check(near(s.accept(ResourceTypes.Kind.RAW_ORE, 1000.0), MassStorage.CAPACITY), "storage capacity enforced")
+	check(near(s.accept(ResourceTypes.Kind.RAW_METAL_ORE, 1000.0), MassStorage.CAPACITY), "storage capacity enforced")
 	s.free()
 	for n in [dep, ext, store, smelter, store2, fac, gen, l1, l2, l3, adj, mgr]:
 		n.queue_free()
@@ -441,7 +452,7 @@ func test_main_scene() -> void:
 	m.hud._refresh()
 	m.focus_preset(5)
 	m.focus_preset(1)
-	check(m.hud.econ_label.text != "" and m.hud.tab_buttons.size() == 4, "HUD populated with BASIC/ADVANCED/LOGISTICS/EXPERIMENTALS tabs")
+	check(m.hud.econ_label.text != "" and m.hud.tab_buttons.size() == 6, "HUD populated with BASIC/ADVANCED/PRODUCTION/LOGISTICS/UNITS/EXPERIMENTALS tabs")
 	m.selected = m.showcase["extractor"]
 	m.hud._refresh()
 	check(m.hud.card_text.text.contains("ADJACENCY") and m.hud.hp_bar.visible, "selection card shows adjacency bonuses + health")
@@ -500,4 +511,467 @@ func test_strategic_crt() -> void:
 	check(not m.hud.badge.visible, "badge hidden again")
 	check(titan.visible and factory.visible and tank.visible and t2.visible and link.visible, "3D visuals restored (visible == true)")
 	check(m.adjacency.visible and m.swarm.visible and m.planet.atmosphere.visible and not m.crt_rect.visible, "full 3D rendering restored")
+	m.queue_free()
+
+
+# ---------------------------------------------------------------------------------
+func _fib_dirs(n: int) -> Array:
+	var out := []
+	var golden := PI * (3.0 - sqrt(5.0))
+	for i in n:
+		var y := 1.0 - (i + 0.5) / n * 2.0
+		var r := sqrt(maxf(0.0, 1.0 - y * y))
+		out.append(Vector3(cos(golden * i) * r, y, sin(golden * i) * r))
+	return out
+
+
+## First direction (on a fib lattice) with the given terrain type, or ZERO.
+func _find_terrain(p: Planet, t: int) -> Vector3:
+	for d in _fib_dirs(4000):
+		if p.get_terrain_at(d) == t:
+			return d
+	return Vector3.ZERO
+
+
+func test_bloom() -> void:
+	print("[bloom calm-down]")
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	var env: Environment = m.world_env
+	check(env.glow_enabled and env.glow_intensity <= 0.3, "glow_intensity toned down (%.2f <= 0.30)" % env.glow_intensity)
+	check(env.glow_bloom <= 0.06, "glow_bloom toned down (%.2f <= 0.06)" % env.glow_bloom)
+	check(env.glow_hdr_threshold >= 1.2, "glow_hdr_threshold raised (%.2f >= 1.2)" % env.glow_hdr_threshold)
+	check(Palette.emissive_energy(6.0) <= Palette.EMISSIVE_MAX and Palette.EMISSIVE_MAX <= 2.5, "emissive energies capped (6.0 -> %.2f)" % Palette.emissive_energy(6.0))
+	var titan: MountainExperimental = m.showcase["titan"]
+	var mat: StandardMaterial3D = titan.reactor_core.material_override
+	check(mat.emission_energy_multiplier <= 2.2, "Forge Titan reactor no longer overbright (%.2f)" % mat.emission_energy_multiplier)
+	m.queue_free()
+
+
+func test_factions() -> void:
+	print("[factions]")
+	var fs := FactionDatabase.factions()
+	check(fs.size() == 4, "4 factions defined")
+	var names := []
+	var themes := {}
+	for f in fs:
+		names.append(f.name)
+		themes[f.theme] = true
+		var ok_units := true
+		var ok_buildings := true
+		var ok_domains := true
+		for t in range(1, 6):
+			var us := FactionDatabase.units_for(f.id, t)
+			var bs := FactionDatabase.buildings_for(f.id, t)
+			ok_units = ok_units and us.size() >= 3
+			ok_buildings = ok_buildings and bs.size() >= 1
+			var doms := {}
+			for x in us:
+				doms[x.domain] = true
+			ok_domains = ok_domains and doms.has(UnitBase.UnitDomain.LAND) and doms.has(UnitBase.UnitDomain.AIR) and doms.has(UnitBase.UnitDomain.SEA)
+		check(ok_units and ok_buildings, "%s has Tier 1-5 units AND buildings" % f.name)
+		check(ok_domains, "%s has Land, Air and Sea units in every tier" % f.name)
+		var prods := {}
+		for x in f.buildings:
+			for d in x.produces:
+				prods[d] = true
+		check(prods.has(UnitBase.UnitDomain.LAND) and prods.has(UnitBase.UnitDomain.AIR) and prods.has(UnitBase.UnitDomain.SEA),
+				"%s has land, air and naval production buildings" % f.name)
+		check(f.mechanics.size() >= 3 and f.tagline != "" and f.palette.has("accent"), "%s has theme, mechanics and palette" % f.name)
+		check(FactionDatabase.units_for(f.id, 5).size() >= 2, "%s has T5 experimentals" % f.name)
+	check(names == ["Terran Vanguard", "Helios Ascendancy", "Zephyr Collective", "Ironclad Syndicate"], "faction names / order")
+	check(themes.size() == 4, "each faction has a unique theme")
+	var zc := FactionDatabase.get_faction(FactionTypes.FactionId.ZEPHYR_COLLECTIVE)
+	var all_land_climb := true
+	for x in zc.units:
+		if x.domain == UnitBase.UnitDomain.LAND:
+			all_land_climb = all_land_climb and x.can_climb_mountains
+	check(all_land_climb, "every Zephyr land unit is a mountain-climbing spider bot")
+	var others_climb := false
+	for f in fs:
+		if f.id != FactionTypes.FactionId.ZEPHYR_COLLECTIVE:
+			for x in f.units:
+				others_climb = others_climb or x.can_climb_mountains
+	check(not others_climb, "no other faction can climb mountains")
+	check(not FactionDatabase.find_unit("zc_apex_ridgestrider").is_empty() and not FactionDatabase.find_unit("tv_bastion_dreadnought").is_empty()
+			and not FactionDatabase.find_unit("ha_solaris_archon").is_empty() and not FactionDatabase.find_unit("is_world_foundry").is_empty(),
+			"signature T5s: Bastion Dreadnought, Solaris Archon, Apex Ridge-Strider, World-Foundry Behemoth")
+	check(FactionDatabase.tier_highlights(0).size() == 5, "tier highlight summary (5 tiers)")
+
+
+func test_planet_generation() -> void:
+	print("[procedural planet generation]")
+	var dirs := _fib_dirs(3000)
+	var g1 := PlanetGenerator.new(4242, PlanetGenerator.Preset.TEMPERATE)
+	var g2 := PlanetGenerator.new(4242, PlanetGenerator.Preset.TEMPERATE)
+	var g3 := PlanetGenerator.new(9001, PlanetGenerator.Preset.TEMPERATE)
+	var same := true
+	var diff := 0
+	var counts := {}
+	for d in dirs:
+		var h1 := g1.height_at(d)
+		same = same and h1 == g2.height_at(d) and g1.terrain_at(d) == g2.terrain_at(d) and g1.biome_at(d) == g2.biome_at(d)
+		if absf(h1 - g3.height_at(d)) > 0.5:
+			diff += 1
+		var t := g1.terrain_at(d)
+		counts[t] = counts.get(t, 0) + 1
+	check(same, "same seed -> identical elevation / terrain / biome")
+	check(diff > dirs.size() / 3, "different seeds differ (%d / %d samples)" % [diff, dirs.size()])
+	var T := PlanetGenerator.TerrainType
+	for t in [T.DEEP_SEA, T.SHALLOW_SEA, T.PLAINS, T.FOREST, T.HILLS, T.MOUNTAINS]:
+		check(counts.get(t, 0) > 10, "%s generated on the 42 km² planet (%d)" % [PlanetGenerator.TERRAIN_NAMES[t], counts.get(t, 0)])
+	# full Planet determinism incl. the threaded mesh build (cache cleared between builds)
+	var p1 := Planet.new()
+	p1.planet_seed = 4242
+	p1.add_start_site(Vector3(0, 0.3, 1))
+	Planet.clear_cache()
+	root.add_child(p1)
+	var e1 := []
+	for d in dirs.slice(0, 200):
+		e1.append(p1.get_elevation_at(d))
+	Planet.clear_cache()
+	var p2 := Planet.new()
+	p2.planet_seed = 4242
+	p2.add_start_site(Vector3(0, 0.3, 1))
+	root.add_child(p2)
+	var e2 := []
+	for d in dirs.slice(0, 200):
+		e2.append(p2.get_elevation_at(d))
+	check(e1 == e2, "host/client rebuild: identical planet mesh heights from one seed (parallel build)")
+	check(p1.surface.mesh.get_surface_count() == 1 and p1.forest.tree_count() > 500, "terrain mesh + MultiMesh forests built (%d trees)" % p1.forest.tree_count())
+	var mx := 0.0
+	for d in dirs:
+		mx = maxf(mx, p1.get_surface_height(d))
+	check(mx > 60.0 and mx < PlanetGenerator.MAX_HEIGHT, "mountains physically displaced (max %.0f m)" % mx)
+	var site := p1.start_sites[0]
+	check(p1.get_terrain_at(site) == T.PLAINS and near(p1.get_surface_height(site), PlanetGenerator.PLATEAU_HEIGHT, 0.6), "start site is a flat buildable plateau")
+	var found := g1.find_start_site(Vector3(0, 0.35, 1).normalized())
+	check(g1.terrain_at(found) != T.MOUNTAINS and g1.height_at(found) >= 0.0, "find_start_site picks dry, non-mountain land")
+	check(found == PlanetGenerator.new(4242).find_start_site(Vector3(0, 0.35, 1).normalized()), "start site selection is deterministic")
+	p1.queue_free()
+	p2.queue_free()
+
+
+func test_domains_and_passability() -> void:
+	print("[unit domains + passability]")
+	var p := make_planet()
+	var T := PlanetGenerator.TerrainType
+	var mtn := _find_terrain(p, T.MOUNTAINS)
+	var deep := _find_terrain(p, T.DEEP_SEA)
+	var shallow := _find_terrain(p, T.SHALLOW_SEA)
+	var plains := _find_terrain(p, T.PLAINS)
+	var forest := _find_terrain(p, T.FOREST)
+	var hills := _find_terrain(p, T.HILLS)
+	check(mtn != Vector3.ZERO and deep != Vector3.ZERO and plains != Vector3.ZERO and shallow != Vector3.ZERO, "sample terrain directions found")
+	var tank := TankUnit.new()
+	var inf := InfantryBattalion.new()
+	var spider := SpiderBot.new()
+	var air := AirUnit.new()
+	var ship := NavalUnit.new()
+	var amph := UnitBase.new()
+	amph.domain = UnitBase.UnitDomain.AMPHIBIOUS
+	check(not p.can_unit_traverse(tank, mtn) and not p.can_unit_traverse(inf, mtn), "LAND tank + infantry blocked by MOUNTAINS")
+	check(not p.can_unit_traverse(tank, deep) and not p.can_unit_traverse(inf, deep) and not p.can_unit_traverse(tank, shallow), "LAND units blocked by DEEP/SHALLOW sea")
+	check(p.can_unit_traverse(tank, plains) and p.can_unit_traverse(tank, forest) and p.can_unit_traverse(tank, hills), "LAND units cross plains / forest / hills")
+	check(p.can_unit_traverse(spider, mtn) and not p.can_unit_traverse(spider, deep), "SpiderBot (can_climb_mountains) crosses MOUNTAINS, not sea")
+	check(p.can_unit_traverse(air, mtn) and p.can_unit_traverse(air, deep) and p.can_unit_traverse(air, plains), "AIR crosses everything")
+	check(p.can_unit_traverse(ship, deep) and p.can_unit_traverse(ship, shallow) and not p.can_unit_traverse(ship, plains) and not p.can_unit_traverse(ship, mtn), "SEA only on DEEP/SHALLOW sea")
+	check(p.can_unit_traverse(amph, deep) and p.can_unit_traverse(amph, shallow) and p.can_unit_traverse(amph, plains)
+			and p.can_unit_traverse(amph, hills) and not p.can_unit_traverse(amph, mtn), "AMPHIBIOUS: land + sea, not mountains")
+	check(not p.can_build_at(mtn) and not p.can_build_at(deep) and not p.can_build_at(shallow) and p.can_build_at(plains), "can_build_at rejects MOUNTAINS/sea, accepts PLAINS")
+	check(p.can_build_at(deep, true) and not p.can_build_at(plains, true), "offshore platforms build on sea only")
+	# real movement across the start-site ridge (north 175-195 m)
+	var o := Vector3(0, 0.3, 1.0)
+	var t2 := TankUnit.new()
+	t2.place_on_planet(p, p.point_from_offset(o, 0, 150))
+	root.add_child(t2)
+	t2.move_target = p.snap_to_surface(p.point_from_offset(o, 0, 205))
+	for i in 400:
+		t2.step_move(0.1)
+	check(t2.blocked and p.get_terrain_at(t2.position) != PlanetGenerator.TerrainType.MOUNTAINS, "tank ordered over the ridge stops at the mountain foot")
+	var s2 := SpiderBot.new()
+	s2.place_on_planet(p, p.point_from_offset(o, 0, 150))
+	root.add_child(s2)
+	s2.move_target = p.snap_to_surface(p.point_from_offset(o, 2, 200))
+	var climbed := false
+	var max_h := 0.0
+	for i in 600:
+		s2.step_move(0.1)
+		climbed = climbed or p.get_terrain_at(s2.position) == T.MOUNTAINS
+		max_h = maxf(max_h, p.get_surface_height(s2.position))
+	check(climbed and not s2.blocked and max_h > 40.0, "SpiderBot walks up and over the impassable ridge (peak %.0f m)" % max_h)
+	check(near(s2.position.length(), p.get_elevation_at(s2.position), 0.01), "spider stays glued to the displaced terrain")
+	var a2 := AirUnit.new()
+	a2.place_on_planet(p, mtn)
+	check(near(a2.position.length(), p.get_elevation_at(mtn) + a2.cruise_altitude, 0.01), "AIR unit cruises above mountains")
+	var n2 := NavalUnit.new()
+	n2.place_on_planet(p, deep)
+	check(near(n2.position.length(), p.radius, 0.01), "SEA unit floats at sea level")
+	for n in [tank, inf, spider, air, ship, amph, a2, n2]:
+		n.free()
+	t2.queue_free()
+	s2.queue_free()
+	p.queue_free()
+
+
+func test_spider_and_units() -> void:
+	print("[spider bot + air/sea prototypes]")
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	var spiders: Array = m.showcase["spiders"]
+	check(spiders.size() >= 4, "Zephyr spider squad spawned (%d)" % spiders.size())
+	var on_mtn := 0
+	for sp in spiders:
+		if m.planet.get_terrain_at(sp.position) == PlanetGenerator.TerrainType.MOUNTAINS:
+			on_mtn += 1
+	check(on_mtn >= 3, "spider bots stand on the mountain ridge (%d on MOUNTAINS)" % on_mtn)
+	var s: SpiderBot = spiders[0]
+	check(s.can_climb_mountains and s.faction_id == FactionTypes.FactionId.ZEPHYR_COLLECTIVE and s.legs.size() == 6, "spider: climber, Zephyr, 6 articulated legs")
+	check(s.transform.basis.y.dot(s.position.normalized()) < 0.9999, "spider body tilts to the slope")
+	var air: AirUnit = m.showcase["air"]
+	var ship: NavalUnit = m.showcase["naval"]
+	check(air.domain == UnitBase.UnitDomain.AIR and ship.domain == UnitBase.UnitDomain.SEA, "AIR + SEA prototypes in the showcase")
+	check(m.planet.get_height_at(ship.position) < 0.0, "frigate spawned on the sea")
+	m.selected = s
+	m.hud._refresh()
+	check(m.hud.card_text.text.contains("Zephyr Collective"), "HUD card shows the unit's faction")
+	m.hud.show_faction(FactionTypes.FactionId.HELIOS_ASCENDANCY)
+	check(m.hud.faction_text.text.contains("HELIOS") and m.hud.faction_text.text.contains("T5:"), "HUD faction inspector shows theme + T1-T5 roster")
+	m.set_player_faction(FactionTypes.FactionId.IRONCLAD_SYNDICATE)
+	check(m.player_faction == FactionTypes.FactionId.IRONCLAD_SYNDICATE, "player faction selectable")
+	m.queue_free()
+
+
+func test_metal_pipeline() -> void:
+	print("[metal extraction pipeline]")
+	var planet := make_planet()
+	var mgr := ResourceManager.new()
+	mgr.auto_step = false
+	root.add_child(mgr)
+	var origin := Vector3(0, 0.3, 1.0)
+	var dep := ResourceNode.create(planet, ResourceNode.NodeKind.METAL_DEPOSIT, planet.point_from_offset(origin, 0, 0), 1.0)
+	root.add_child(dep)
+	mgr.register_resource_node(dep)
+	var ext := place(planet, MassExtractor.new(), 0, 0) as MassExtractor
+	ext.bind_nearest_deposit(mgr.resource_nodes)
+	var r1 := ext.extraction_rate()
+	ext.set_extractor_tier(2)
+	var r2 := ext.extraction_rate()
+	ext.upgrade()
+	var r3 := ext.extraction_rate()
+	check(near(r2 / r1, 2.2, 0.01) and near(r3 / r1, 4.0, 0.01) and ext.extractor_tier == 3, "T1 / T2 Industrial / T3 Deep-Core extractor rates 1.0x / 2.2x / 4.0x")
+	check(ext.display_name.contains("Deep-Core Mantle") and not ext.upgrade(), "T3 Deep-Core Mantle Extractor is max tier")
+	var adj := AdjacencySystem.new(planet)
+	root.add_child(adj)
+	adj.register(ext)
+	var e0 := ext.energy_demand()
+	var stores := []
+	for off in [Vector2(4.25, 0), Vector2(-4.25, 0), Vector2(0, 4.25), Vector2(0, -4.25)]:
+		var st := place(planet, MassStorage.new(), off.x, off.y)
+		stores.append(st)
+		adj.register(st)
+	var gen := place(planet, PowerGenerator.new(), 5.5, 3.0)
+	adj.register(gen)
+	check(near(ext.get_bonus("extraction"), 0.5), "4 Metal Storages -> +50% extraction (SC:FA cap)")
+	check(ext.get_bonus("energy_cost_reduction") > 0.0 and ext.energy_demand() < e0, "adjacent Power Generator cuts extractor energy draw")
+	var sea := _find_terrain(planet, PlanetGenerator.TerrainType.SHALLOW_SEA)
+	var odep := ResourceNode.create(planet, ResourceNode.NodeKind.OFFSHORE_METAL_DEPOSIT, sea, 1.0)
+	root.add_child(odep)
+	var oext := MassExtractor.new()
+	oext.place_on_planet(planet, sea)
+	check(oext.bind_nearest_deposit([odep]) and oext.allow_offshore and planet.can_build_at(sea, oext.allow_offshore), "offshore seabed deposit -> extractor becomes a sea platform")
+	check(odep.is_offshore() and odep.is_metal() and dep.is_metal() and not dep.is_offshore(), "land + offshore metal deposits")
+	check(ResourceTypes.PIPELINE == [ResourceTypes.Kind.RAW_METAL_ORE, ResourceTypes.Kind.REFINED_METAL, ResourceTypes.Kind.ALLOY_COMPONENTS], "3-stage pipeline: RAW_METAL_ORE -> REFINED_METAL -> ALLOY_COMPONENTS")
+	# smelter + fabricator unit behaviour
+	var sm := ProcessorBuilding.new()
+	sm.accept(ResourceTypes.Kind.RAW_METAL_ORE, 20.0)
+	for i in 50:
+		sm.sim_tick(0.1)
+	check(sm.total_metal > 0.0 and near(sm.input[ResourceTypes.Kind.RAW_METAL_ORE], 20.0 - sm.total_metal * 2.0, 0.01), "smelter: 2 ore -> 1 refined metal")
+	var fab := ComponentFabricator.new()
+	fab.accept(ResourceTypes.Kind.REFINED_METAL, 30.0)
+	for i in 50:
+		fab.sim_tick(0.1)
+	check(fab.total_components > 0.0 and fab.total_passthrough > 0.0, "fabricator: refined metal -> alloy components (+ surplus metal passed downstream)")
+	for n in [sm, fab, oext]:
+		n.free()
+	for n in stores + [dep, odep, ext, gen, adj, mgr]:
+		n.queue_free()
+	planet.queue_free()
+
+
+func test_logistics_modes() -> void:
+	print("[faction logistics: trucks / airships / rail / all-in-one]")
+	var LM := FactionTypes.LogisticsMode
+	check(FactionDatabase.logistics_mode(0) == LM.TRUCK_ROUTE and FactionDatabase.logistics_mode(1) == LM.ALL_IN_ONE
+			and FactionDatabase.logistics_mode(2) == LM.AIRSHIP_ROUTE and FactionDatabase.logistics_mode(3) == LM.RAIL_TRACK,
+			"Terran trucks, Helios all-in-one, Zephyr airships, Ironclad rail")
+	var planet := make_planet()
+	var mgr := ResourceManager.new()
+	mgr.auto_step = false
+	root.add_child(mgr)
+	var links := {}
+	var sources := []
+	var sinks := []
+	var row := 0
+	for mode in [LM.TRUCK_ROUTE, LM.AIRSHIP_ROUTE, LM.RAIL_TRACK]:
+		var a := place(planet, MassStorage.new(), -20, -30 + row * 25) as MassStorage
+		var b := place(planet, MassStorage.new(), 20, -30 + row * 25) as MassStorage
+		a.accept(ResourceTypes.Kind.RAW_METAL_ORE, MassStorage.CAPACITY)
+		mgr.register_building(a)
+		mgr.register_building(b)
+		check(LogisticsLink.is_route_valid(planet, a, b, mode), "%s valid on open plains" % LogisticsLink.mode_name(mode))
+		var l := LogisticsLink.create(planet, a, b, -1, mode)
+		root.add_child(l)
+		mgr.register_link(l)
+		links[mode] = l
+		sources.append(a)
+		sinks.append(b)
+		row += 1
+	for i in 600:
+		mgr.step(0.1)
+	var dt: float = links[LM.TRUCK_ROUTE].delivered_total
+	var da: float = links[LM.AIRSHIP_ROUTE].delivered_total
+	var dr: float = links[LM.RAIL_TRACK].delivered_total
+	check(dr > dt and dt > da and da > 10.0, "throughput: rail %.0f > trucks %.0f > airships %.0f" % [dr, dt, da])
+	check(links[LM.AIRSHIP_ROUTE].capacity < links[LM.TRUCK_ROUTE].capacity and links[LM.TRUCK_ROUTE].capacity < links[LM.RAIL_TRACK].capacity, "capacity per trip: airship < truck < train")
+	check(links[LM.RAIL_TRACK].get_child_count() >= 3, "rail track lays physical ties + rails + train cars")
+	var o := Vector3(0, 0.3, 1.0)
+	var near_b := place(planet, MassStorage.new(), 0, 120)
+	var far_b := place(planet, MassStorage.new(), 4, 250)
+	check(not LogisticsLink.is_route_valid(planet, near_b, far_b, LM.TRUCK_ROUTE), "haul trucks cannot cross the mountain ridge")
+	check(not LogisticsLink.is_route_valid(planet, near_b, far_b, LM.RAIL_TRACK), "rail track cannot be laid over mountains")
+	check(LogisticsLink.is_route_valid(planet, near_b, far_b, LM.AIRSHIP_ROUTE), "cargo airships fly over the ridge")
+	var al := LogisticsLink.create(planet, near_b, far_b, -1, LM.AIRSHIP_ROUTE)
+	var top := 0.0
+	for i in 21:
+		var pt := al.arc_point(i / 20.0)
+		top = maxf(top, pt.length() - planet.get_elevation_at(pt))
+	check(top > 10.0, "airship flies at altitude above the terrain (%.0f m clearance)" % top)
+	al.free()
+	var sea_a := place(planet, MassStorage.new(), 0, -80)
+	var sea_b := place(planet, MassStorage.new(), 0, -330)
+	check(not LogisticsLink.is_route_valid(planet, sea_a, sea_b, LM.TRUCK_ROUTE) and LogisticsLink.is_route_valid(planet, sea_a, sea_b, LM.AIRSHIP_ROUTE), "airships cross the sea, trucks cannot")
+	# Helios all-in-one Monolith
+	var adj := AdjacencySystem.new(planet)
+	root.add_child(adj)
+	var dep := ResourceNode.create(planet, ResourceNode.NodeKind.METAL_DEPOSIT, planet.point_from_offset(o, -40, 40), 1.0)
+	root.add_child(dep)
+	var mono := place(planet, AllInOneMetalFacility.new(), -40, 40) as AllInOneMetalFacility
+	check(mono.bind_nearest_deposit([dep]), "monolith binds to a land deposit")
+	var g1 := place(planet, PowerGenerator.new(), -47, 40)
+	var g2 := place(planet, PowerGenerator.new(), -33, 40)
+	var fac := place(planet, FactoryBuilding.new(), -40, 49) as FactoryBuilding
+	for x in [mono, g1, g2, fac]:
+		adj.register(x)
+		mgr.register_building(x)
+	check(near(mono.get_bonus("production_speed"), 0.5), "monolith +25% per adjacent Power Generator (2 -> +50%)")
+	var links_before: int = mgr.links.size()
+	for i in 100:
+		mgr.step(0.1)
+	check(mono.total_ore > 0.0 and mono.total_metal > 0.0 and mono.total_components > 0.0, "monolith extracts + refines + fabricates internally (ore %.0f, metal %.0f, alloy %.1f)" % [mono.total_ore, mono.total_metal, mono.total_components])
+	check(mono.total_handed_off > 0.0 and fac.input.get(ResourceTypes.Kind.ALLOY_COMPONENTS, 0.0) + fac.units_built > 0.0, "monolith hands metal straight to the adjacent factory (no transit lines)")
+	check(mgr.links.size() == links_before and mono.energy_demand() >= 10.0, "zero routes needed; high power draw (%.1f/s)" % mono.energy_demand())
+	for n in sources + sinks + [near_b, far_b, sea_a, sea_b, dep, mono, g1, g2, fac, adj, mgr]:
+		n.queue_free()
+	for l in links.values():
+		l.queue_free()
+	planet.queue_free()
+
+
+func test_factory_roles() -> void:
+	print("[production building roles]")
+	var R := FactoryBuilding.FactoryRole
+	var expect := {R.BARRACKS: "InfantryBattalion", R.VEHICLE_FACTORY: "TankUnit", R.AIRFIELD: "AirUnit",
+			R.SHIPYARD: "NavalUnit", R.LOGISTICS_DEPOT: "LogisticsCarrier"}
+	for role in expect:
+		var f := FactoryBuilding.new()
+		f.set_role(role)
+		var uid := f.default_unit()
+		f.input = {ResourceTypes.Kind.REFINED_METAL: 40.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 40.0}
+		f.queue_unit(uid)
+		for i in 200:
+			f.sim_tick(0.1)
+		check(f.built_log.size() >= 1 and FactoryBuilding.unit_class_of(f.built_log[0]) == expect[role],
+				"%s produces %s (%s)" % [FactoryBuilding.ROLE_NAMES[role], expect[role], uid])
+		f.free()
+	var bar := FactoryBuilding.new()
+	bar.set_role(R.BARRACKS)
+	check(not bar.queue_unit("tank") and not bar.queue_unit("naval") and bar.queue_unit("infantry"), "barracks refuses tanks / ships")
+	bar.set_role(R.VEHICLE_FACTORY)
+	check(bar.can_produce("spider") and not bar.can_produce("air"), "vehicle factory builds tanks + spider walkers, not aircraft")
+	bar.set_role(R.LOGISTICS_DEPOT)
+	check(bar.default_unit(FactionTypes.LogisticsMode.TRUCK_ROUTE) == "haul_truck" and bar.default_unit(FactionTypes.LogisticsMode.AIRSHIP_ROUTE) == "cargo_airship"
+			and bar.default_unit(FactionTypes.LogisticsMode.RAIL_TRACK) == "freight_train", "logistics depots build trucks / airships / freight trains")
+	bar.free()
+	for f in FactionDatabase.factions():
+		var roles := {}
+		for x in f.buildings:
+			if x.factory_role >= 0:
+				roles[x.factory_role] = true
+		var need := [R.BARRACKS, R.VEHICLE_FACTORY, R.AIRFIELD, R.SHIPYARD]
+		if f.logistics_mode != FactionTypes.LogisticsMode.ALL_IN_ONE:
+			need.append(R.LOGISTICS_DEPOT)
+		var ok := true
+		for r in need:
+			ok = ok and roles.has(r)
+		check(ok, "%s roster has barracks / vehicle factory / airfield / shipyard%s" % [f.name, "" if f.logistics_mode == FactionTypes.LogisticsMode.ALL_IN_ONE else " / logistics depot"])
+	# in the live scene: units appear with the right class, depots grow route capacity
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	var n0: int = m.mobile_units.size()
+	m._on_unit_built("infantry", m.showcase["barracks"])
+	m._on_unit_built("air", m.showcase["airfield"])
+	var added: Array = m.mobile_units.slice(n0)
+	check(added.size() == 2 and added[0] is InfantryBattalion and added[1] is AirUnit, "barracks -> infantry battalion, airfield -> aircraft spawned")
+	if m.showcase.get("shipyard") != null:
+		m._on_unit_built("naval", m.showcase["shipyard"])
+		check(m.mobile_units[-1] is NavalUnit, "coastal shipyard launches a frigate onto the sea")
+	var truck_link: LogisticsLink = null
+	for l in m.manager.links:
+		if l.mode == FactionTypes.LogisticsMode.TRUCK_ROUTE:
+			truck_link = l
+			break
+	var cap0 := truck_link.capacity
+	m._on_unit_built("haul_truck", m.showcase["depot"])
+	check(m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0) == 1 and truck_link.capacity > cap0, "truck depot: new Haul Truck raises truck-route capacity")
+	m.queue_free()
+
+
+func test_weather_and_presets() -> void:
+	print("[biome presets + weather]")
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	var w: WeatherSystem = m.weather
+	var P := PlanetGenerator.Preset
+	var expect := {P.TEMPERATE: WeatherSystem.Weather.CLEAR, P.ARCTIC: WeatherSystem.Weather.SNOW,
+			P.DESERT: WeatherSystem.Weather.SANDSTORM, P.STORM: WeatherSystem.Weather.RAIN}
+	var biome_sets := {}
+	for preset in [P.ARCTIC, P.DESERT, P.STORM, P.TEMPERATE]:
+		m.regenerate_planet(1337, preset)
+		check(m.planet.preset == preset and w.weather == expect[preset], "%s world -> %s weather" % [PlanetGenerator.PRESET_NAMES[preset], w.weather_name()])
+		var bs := {}
+		for d in _fib_dirs(600):
+			bs[m.planet.get_biome_at(d)] = true
+		biome_sets[preset] = bs
+		check(m.planet.get_terrain_at(m.base_dir) == PlanetGenerator.TerrainType.PLAINS, "%s: base plateau stays buildable after regeneration" % PlanetGenerator.PRESET_NAMES[preset])
+	var B := PlanetGenerator.BiomeType
+	check(biome_sets[P.ARCTIC].has(B.SNOWFIELD) and biome_sets[P.DESERT].has(B.DESERT) and biome_sets[P.STORM].has(B.RAINFOREST), "snow / desert / rainforest biomes appear in their presets")
+	var titan: UnitBase = m.showcase["titan"]
+	check(near(titan.position.length(), m.planet.get_elevation_at(titan.position), 0.01), "units re-seated on regenerated terrain")
+	for x in [WeatherSystem.Weather.RAIN, WeatherSystem.Weather.SNOW, WeatherSystem.Weather.SANDSTORM]:
+		w.set_weather(x)
+		check(w.is_render_active() and not w.auto_mode, "manual %s weather renders" % w.weather_name())
+	w.set_weather(WeatherSystem.Weather.CLEAR)
+	check(not w.is_render_active(), "clear weather: particles off")
+	w.set_weather(WeatherSystem.Weather.RAIN)
+	m.camera.setup(m.planet, m.base_dir, 600.0)
+	check(m.strategic_mode and not w.is_render_active() and not w.tint.visible, "weather visuals hidden in Strategic CRT mode")
+	check(not m.planet.forest.visible, "forests culled in Strategic CRT mode")
+	m.camera.setup(m.planet, m.base_dir, 150.0)
+	check(w.is_render_active() and m.planet.forest.visible, "weather + forests restored when zooming back in")
+	check(WeatherSystem.biome_weather(B.SNOWFIELD, P.TEMPERATE) == WeatherSystem.Weather.SNOW and WeatherSystem.biome_weather(B.DESERT, P.TEMPERATE) == WeatherSystem.Weather.SANDSTORM
+			and WeatherSystem.biome_weather(B.RAINFOREST, P.TEMPERATE) == WeatherSystem.Weather.RAIN, "AUTO weather follows the biome")
+	var info: Dictionary = m.network.get_server_info()
+	check(info.has("planet_seed") and ServerBrowser.parse_packet(ServerBrowser.serialize_packet(info)).has("planet_seed"), "server adverts carry the planet seed for client regeneration")
 	m.queue_free()

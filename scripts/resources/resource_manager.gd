@@ -115,7 +115,7 @@ func step(dt: float) -> void:
 
 ## Aggregated stock across all buildings, keyed by ResourceTypes.Kind.
 func totals() -> Dictionary:
-	var t := {ResourceTypes.Kind.RAW_ORE: 0.0, ResourceTypes.Kind.REFINED_MASS: 0.0, ResourceTypes.Kind.COMPONENTS: 0.0}
+	var t := {ResourceTypes.Kind.RAW_METAL_ORE: 0.0, ResourceTypes.Kind.REFINED_METAL: 0.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 0.0}
 	for b in buildings:
 		for inv in [b.input, b.output]:
 			for k in inv:

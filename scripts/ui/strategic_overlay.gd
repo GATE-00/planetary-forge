@@ -65,6 +65,12 @@ func _draw_unit(sp: Vector2, u: UnitBase) -> void:
 	var col := _team_color(u)
 	if u is MountainExperimental:
 		_sym_titan(sp, col)
+	elif u is SpiderBot:
+		_sym_spider(sp, col)
+	elif u is AirUnit:
+		_sym_air(sp, col)
+	elif u is NavalUnit:
+		_sym_naval(sp, col)
 	elif u is InfantryBattalion:
 		_sym_infantry(sp, col)
 	elif u is TankUnit:
@@ -79,6 +85,8 @@ func _draw_unit(sp: Vector2, u: UnitBase) -> void:
 			BuildingBase.BuildingType.POINT_DEFENSE: _sym_turret(sp, col)
 			BuildingBase.BuildingType.SHIELD_GENERATOR: _sym_shield(sp, u)
 			BuildingBase.BuildingType.WALL: _sym_wall(sp, u)
+			BuildingBase.BuildingType.FABRICATOR: _sym_factory(sp, Palette.GREEN, false)
+			BuildingBase.BuildingType.MONOLITH: _sym_monolith(sp)
 
 
 # ---- symbols (all drawn with a soft glow pass + a crisp pass) ---------------------------
@@ -127,7 +135,7 @@ func _sym_extractor(c: Vector2, col: Color) -> void:
 
 
 func _sym_resource_node(c: Vector2, n: ResourceNode) -> void:
-	var col := Palette.CYAN.lerp(Palette.GREEN, 0.3) if n.node_kind == ResourceNode.NodeKind.MASS_DEPOSIT else Palette.AMBER
+	var col := Palette.CYAN.lerp(Palette.GREEN, 0.3) if n.node_kind == ResourceNode.NodeKind.METAL_DEPOSIT else Palette.AMBER
 	draw_arc(c, 7.0, 0, TAU, 24, Color(col, 0.25), 4.0)
 	draw_arc(c, 7.0, 0, TAU, 24, col, 1.3)
 	draw_circle(c, 1.6, col)
@@ -218,3 +226,28 @@ func _draw_links() -> void:
 func _draw_line_glow(pts: PackedVector2Array) -> void:
 	draw_polyline(pts, Color(Palette.CYAN, 0.16), 4.0)
 	draw_polyline(pts, Color(Palette.CYAN, 0.65), 1.0)
+
+
+func _sym_spider(c: Vector2, col: Color) -> void:
+	draw_circle(c, 2.6, col)
+	for i in 6:
+		var a := i * TAU / 6.0 + PI / 6.0
+		var k := c + Vector2(cos(a), sin(a)) * 5.0 + Vector2(0, -2.0)
+		var f := c + Vector2(cos(a), sin(a)) * 8.0
+		draw_polyline(PackedVector2Array([c, k, f]), Color(col, 0.22), 4.0)
+		draw_polyline(PackedVector2Array([c, k, f]), col, 1.3)
+
+
+func _sym_air(c: Vector2, col: Color) -> void:
+	_poly(PackedVector2Array([c + Vector2(0, -7), c + Vector2(7, 5), c + Vector2(0, 2), c + Vector2(-7, 5)]), col)
+
+
+func _sym_naval(c: Vector2, col: Color) -> void:
+	_poly(PackedVector2Array([c + Vector2(-9, -2), c + Vector2(9, -2), c + Vector2(6, 4), c + Vector2(-6, 4)]), col)
+	draw_line(c + Vector2(0, -2), c + Vector2(0, -7), col, 1.4)
+
+
+func _sym_monolith(c: Vector2) -> void:
+	var col := Color("ffcf5a")
+	_poly(PackedVector2Array([c + Vector2(0, -10), c + Vector2(6, 6), c + Vector2(-6, 6)]), col, 1.8)
+	draw_circle(c + Vector2(0, 1), 2.0, Palette.CYAN)
