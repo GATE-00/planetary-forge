@@ -39,6 +39,12 @@ var can_climb_mountains := false
 ## Height above the terrain / sea surface (AIR units cruise; ground and sea units sit at 0).
 var cruise_altitude := 0.0
 var faction_id: int = FactionTypes.FactionId.TERRAN_VANGUARD
+## FactionDatabase unit id this unit was built from ("" for legacy prototype units) and its data-driven rules.
+var unit_def_id := ""
+var unit_role: int = -1
+var special_rules: Dictionary = {}
+## Mobile shield generators that only project while standing still (Ironclad T5 Siege Bastion).
+var shield_stationary_only := false
 var blocked := false
 var planet: Planet
 ## Optional hook: Callable(unit, amount) -> remaining damage (set by ResourceManager for shield domes).
@@ -141,7 +147,7 @@ func take_damage(amount: float, bypass_shield := false) -> float:
 		amount = damage_filter.call(self, amount)
 		if amount <= 0.0:
 			return 0.0
-	if not bypass_shield and shield > 0.0:
+	if not bypass_shield and shield > 0.0 and is_shield_active(is_moving()):
 		var absorbed := minf(shield, amount)
 		shield -= absorbed
 		amount -= absorbed
@@ -154,8 +160,38 @@ func take_damage(amount: float, bypass_shield := false) -> float:
 
 
 func regen_shield(dt: float) -> void:
-	if max_shield > 0.0 and is_alive():
+	if max_shield > 0.0 and is_alive() and is_shield_active(is_moving()):
 		shield = minf(max_shield, shield + shield_recharge * dt)
+
+
+func is_moving() -> bool:
+	return move_target != null
+
+
+## Shields are normally always online; `shield_stationary_only` units (Ironclad Siege Bastion) project
+## their shield only while NOT moving.
+func is_shield_active(moving: bool) -> bool:
+	if max_shield <= 0.0:
+		return false
+	return not (shield_stationary_only and moving)
+
+
+## Configure this unit from a FactionDatabase unit definition (stats, shield rules, mountain climbing).
+func apply_unit_def(d: Dictionary) -> void:
+	unit_def_id = d.id
+	display_name = d.name
+	unit_role = d.unit_role
+	special_rules = d.special_rules
+	domain = d.domain
+	scale_meters = d.scale_m
+	max_hp = d.hp
+	armor = d.armor
+	move_speed = d.speed
+	can_climb_mountains = d.can_climb_mountains
+	shield_stationary_only = bool(special_rules.get("shield_stationary_only", false))
+	max_shield = float(special_rules.get("shield_strength", special_rules.get("personal_shield", 0.0)))
+	shield_recharge = float(special_rules.get("shield_recharge", max_shield * 0.02))
+	reset_stats()
 
 
 func tier_name() -> String:
@@ -171,7 +207,8 @@ func info_lines() -> Array[String]:
 	lines.append("Faction: %s   Domain: %s%s" % [faction_name(), domain_name(),
 			"  (mountain climber)" if can_climb_mountains else ""])
 	if max_shield > 0.0:
-		lines.append("Shield: %d / %d" % [roundi(shield), roundi(max_shield)])
+		lines.append("Shield: %d / %d%s" % [roundi(shield), roundi(max_shield),
+				"  (stationary only)" if shield_stationary_only else ""])
 	return lines
 
 

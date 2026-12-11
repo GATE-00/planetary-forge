@@ -58,6 +58,17 @@ var faction_panel: PanelContainer
 var faction_text: RichTextLabel
 var faction_buttons: Array[Button] = []
 var shown_faction := 0
+var filter_factory := -1                 ## FACTIONS drawer filter: factory role (-1 = all buildings)
+var filter_tier := 0                     ## FACTIONS drawer filter: tier 1-5 (0 = all tiers)
+var factory_type_opt: OptionButton
+var factory_tier_opt: OptionButton
+var factory_panel: PanelContainer
+var factory_title: Label
+var factory_sub: Label
+var factory_upgrade_btn: Button
+var factory_list: ItemList
+var factory_list_ids: Array[String] = []     ## ItemList index -> unit id ("" for tier headers)
+var _factory_sig := ""
 
 
 # ---- styling ---------------------------------------------------------------------------
@@ -138,6 +149,7 @@ func setup(m: Node) -> void:
 	add_child(root)
 	_build_top(root)
 	_build_card(root)
+	_build_factory_panel(root)
 	_build_build_panel(root)
 	_build_multiplayer(root)
 	_build_world(root)
@@ -207,6 +219,95 @@ func _build_card(root: Control) -> void:
 	card_text.bbcode_enabled = true
 	card_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vb.add_child(card_text)
+
+
+## Selected production building: role, "Tier X / 5", Upgrade button and its cumulative buildable units.
+func _build_factory_panel(root: Control) -> void:
+	factory_panel = PanelContainer.new()
+	root.add_child(factory_panel)
+	_place(factory_panel, 0, 1, 0, 1, 10, -566, 400, -246)
+	factory_panel.visible = false
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 3)
+	factory_panel.add_child(vb)
+	factory_title = Label.new()
+	factory_title.add_theme_font_size_override("font_size", 15)
+	factory_title.add_theme_color_override("font_color", Palette.AMBER)
+	vb.add_child(factory_title)
+	factory_sub = Label.new()
+	factory_sub.add_theme_font_size_override("font_size", 11)
+	factory_sub.add_theme_color_override("font_color", Color("8fb3cc"))
+	vb.add_child(factory_sub)
+	factory_upgrade_btn = _btn(vb, "Upgrade", _on_factory_upgrade, "Upgrade this building in place: keeps every lower-tier unit")
+	factory_list = ItemList.new()
+	factory_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	factory_list.add_theme_font_size_override("font_size", 11)
+	factory_list.item_selected.connect(_on_factory_unit_selected)
+	vb.add_child(factory_list)
+
+
+func _selected_factory() -> FactoryBuilding:
+	var sel: Node = main.selected if main != null else null
+	if sel != null and is_instance_valid(sel) and sel is FactoryBuilding:
+		return sel
+	return null
+
+
+func _on_factory_upgrade() -> void:
+	var f := _selected_factory()
+	if f != null and f.has_meta("net_id"):
+		main.request_command({"type": "upgrade", "id": int(f.get_meta("net_id"))})
+
+
+func _on_factory_unit_selected(idx: int) -> void:
+	var f := _selected_factory()
+	if f != null and idx < factory_list_ids.size() and factory_list_ids[idx] != "":
+		main.request_command({"type": "produce", "id": int(f.get_meta("net_id")), "unit": factory_list_ids[idx]})
+	factory_list.deselect_all()
+
+
+## One-line item text for a roster unit: name, role tag and special notes ([Stationary Shield], ...).
+static func unit_line(d: Dictionary) -> String:
+	var tags := FactionTypes.special_tags(d)
+	return "%s  <%s>%s" % [d.name, d.role, " " + tags if tags != "" else ""]
+
+
+func _refresh_factory_panel() -> void:
+	var f := _selected_factory()
+	factory_panel.visible = f != null
+	if f == null:
+		return
+	var sig := "%d|%d|%d|%d|%s|%d|%.0f" % [f.get_instance_id(), f.tech_tier, f.factory_role, f.faction_id, str(f.upgrading), f.queue.size(), f.upgrade_progress]
+	var cost := f.next_upgrade_cost()
+	factory_title.text = "%s  -  Tier %d / %d" % [FactoryBuilding.ROLE_NAMES[f.factory_role].to_upper(), f.tech_tier, f.max_tier]
+	factory_sub.text = "%s | %d buildable (T1-T%d), %d locked | queue %d" % [f.faction_name(),
+			f.get_available_units().size(), f.tech_tier, f.get_locked_units().size(), f.queue.size()]
+	if f.tech_tier >= f.max_tier:
+		factory_upgrade_btn.text = "Max tier reached (Tier %d)" % f.max_tier
+		factory_upgrade_btn.disabled = true
+	elif f.upgrading:
+		factory_upgrade_btn.text = "Upgrading to Tier %d ... %d%%" % [f.upgrade_target,
+				roundi(100.0 * f.upgrade_progress / FactoryBuilding.UPGRADE_COSTS[f.upgrade_target].time)]
+		factory_upgrade_btn.disabled = true
+	else:
+		factory_upgrade_btn.text = "%s Tier %d  (%d metal, %d alloy, %d energy)" % ["Saving for" if f.upgrade_pending else "Upgrade to",
+				f.tech_tier + 1, cost.metal, cost.alloy, cost.energy]
+		factory_upgrade_btn.disabled = false
+	if sig == _factory_sig and factory_list.item_count > 0:
+		return
+	_factory_sig = sig
+	factory_list.clear()
+	factory_list_ids.clear()
+	var by_tier := f.get_available_units_by_tier()
+	for t in range(1, f.tech_tier + 1):
+		var us: Array = by_tier[t]
+		var h := factory_list.add_item("== T%d  (%d units) ==" % [t, us.size()], null, false)
+		factory_list.set_item_custom_fg_color(h, Palette.CYAN)
+		factory_list_ids.append("")
+		for d in us:
+			var i := factory_list.add_item(unit_line(d))
+			factory_list.set_item_tooltip(i, "%s\ncost %d metal / %d alloy, %d HP" % [d.summary, d.cost_metal, d.cost_alloy, d.hp])
+			factory_list_ids.append(d.id)
 
 
 func _build_build_panel(root: Control) -> void:
@@ -405,6 +506,7 @@ func _refresh() -> void:
 	else:
 		tool_label.text = ""
 	_refresh_card()
+	_refresh_factory_panel()
 	if main.browser.listening:
 		_refresh_server_list()
 
@@ -484,7 +586,7 @@ func _refresh_world() -> void:
 func _build_factions(root: Control) -> void:
 	faction_panel = PanelContainer.new()
 	root.add_child(faction_panel)
-	_place(faction_panel, 0, 0, 0, 0, 10, 168, 470, 560)
+	_place(faction_panel, 0, 0, 0, 0, 10, 168, 520, 720)
 	faction_panel.visible = false
 	var vb := VBoxContainer.new()
 	faction_panel.add_child(vb)
@@ -500,6 +602,26 @@ func _build_factions(root: Control) -> void:
 		b.toggle_mode = true
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		faction_buttons.append(b)
+	var fl := HBoxContainer.new()
+	vb.add_child(fl)
+	var lab := Label.new()
+	lab.text = "Factory:"
+	fl.add_child(lab)
+	factory_type_opt = OptionButton.new()
+	factory_type_opt.add_item("All buildings", 0)
+	for r in FactionTypes.FACTORY_NAMES.size():
+		factory_type_opt.add_item(FactionTypes.FACTORY_NAMES[r], r + 1)
+	factory_type_opt.item_selected.connect(func(i): set_faction_filter(i - 1, filter_tier))
+	fl.add_child(factory_type_opt)
+	var lab2 := Label.new()
+	lab2.text = " Tier:"
+	fl.add_child(lab2)
+	factory_tier_opt = OptionButton.new()
+	factory_tier_opt.add_item("All tiers", 0)
+	for t in range(1, 6):
+		factory_tier_opt.add_item("T%d" % t, t)
+	factory_tier_opt.item_selected.connect(func(i): set_faction_filter(filter_factory, i))
+	fl.add_child(factory_tier_opt)
 	faction_text = RichTextLabel.new()
 	faction_text.bbcode_enabled = true
 	faction_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -522,6 +644,55 @@ func show_faction(id: int) -> void:
 	lines.append("[color=#ffb830]Logistics:[/color] %s" % FactionTypes.LOGISTICS_NAMES[f.logistics_mode])
 	for m in f.mechanics:
 		lines.append(" - " + m)
-	for t in FactionDatabase.tier_highlights(id):
-		lines.append("[color=#38d9ff]%s[/color]" % t)
+	lines.append("[color=#ffb830]Mobile shields:[/color] %s" % shield_summary(id))
+	lines.append("[color=#ffb830]Mountain climbing:[/color] %s" % ("all land units (spider bots)" if _climbs(id) else "none"))
+	lines.append("")
+	lines.append_array(roster_lines(id, filter_factory, filter_tier))
 	faction_text.text = "\n".join(lines)
+
+
+func set_faction_filter(factory_role: int, tier: int) -> void:
+	filter_factory = factory_role
+	filter_tier = tier
+	if factory_type_opt != null:
+		factory_type_opt.select(factory_role + 1)
+		factory_tier_opt.select(tier)
+	show_faction(shown_faction)
+
+
+static func _climbs(id: int) -> bool:
+	for x in FactionDatabase.get_faction(id).units:
+		if x.can_climb_mountains:
+			return true
+	return false
+
+
+## e.g. "T1, T2, T3, T4, T5 (strongest)" - tiers that field a mobile shield generator.
+static func shield_summary(id: int) -> String:
+	var parts: Array[String] = []
+	for t in range(1, 6):
+		var us := FactionDatabase.units_with_role(id, FactionTypes.UnitRole.MOBILE_SHIELD, t)
+		if not us.is_empty():
+			var stat := us.any(func(x): return x.special_rules.get("shield_stationary_only", false))
+			parts.append("T%d%s x%d" % [t, " (stationary only)" if stat else "", us.size()])
+	return ", ".join(parts) if not parts.is_empty() else "none"
+
+
+## BBCode lines for the FACTIONS drawer: per factory type / tier, the exact unit counts and roles.
+static func roster_lines(id: int, factory_role: int, tier: int) -> Array[String]:
+	var out: Array[String] = []
+	var roles: Array = range(FactionTypes.FACTORY_NAMES.size()) if factory_role < 0 else [factory_role]
+	var tiers: Array = range(1, 6) if tier == 0 else [tier]
+	for r in roles:
+		var counts: Array[String] = []
+		for t in range(1, 6):
+			counts.append("T%d:%d" % [t, FactionDatabase.roster(id, r, t).size()])
+		out.append("[color=#ffb830][b]%s[/b][/color]  units per tier  %s" % [FactionTypes.FACTORY_NAMES[r], "  ".join(counts)])
+		for t in tiers:
+			var us := FactionDatabase.roster(id, r, t)
+			if us.is_empty():
+				continue
+			out.append("[color=#38d9ff]T%d - %d units[/color]" % [t, us.size()])
+			for d in us:
+				out.append("  " + unit_line(d).replace("[", "[lb]"))
+	return out

@@ -36,6 +36,12 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
   (energy weapons & shields, all-in-one Monolith), Zephyr Collective (air supremacy + mountain-climbing spider bots, cargo airships),
   Ironclad Syndicate (automation & attrition, rail + freight trains). Each has **Land, Air and Sea units in every tier T1-T5** plus
   barracks / vehicle factory / airfield / shipyard (+ logistics depot).
+* **Cumulative in-place factory upgrades + asymmetric rosters** — every production building starts at Tier 1 and upgrades in place
+  to Tier 5 (metal + alloy + energy); a Tier-N building builds **all units of tiers 1..N** for its faction. Each (faction, building,
+  tier) fields **5-8 purpose-built units** (assault, anti-air, flak, artillery, mobile missiles, **mobile shield generators**,
+  engineers, stealth/EMP, snipers, anti-sub, gunships, bombers, transports, experimentals…, ~450 units in total). Factions unlock
+  roles at different tiers: Helios has the strongest mobile shields from T1 on; the Ironclad Syndicate only at T3 and T5 (the T5
+  shield works **only while stationary**); Zephyr land units all climb mountains; Terran is the balanced all-rounder.
 * **Unit domains** — `LAND` (no mountains unless `can_climb_mountains`), `AIR` (everywhere, cruises above terrain), `SEA` (water only),
   `AMPHIBIOUS` (everything but mountains). Prototypes: **6-legged Zephyr Spider Bot** (articulated tripod gait, tilts to slopes),
   Wisp VTOL, Trident Frigate.
@@ -77,7 +83,8 @@ future hot paths. Full rationale (vs Unity / Unreal / Bevy) in [docs/ARCHITECTUR
 | Esc / Del | Cancel tool / delete selected structure |
 | HUD build tabs | BASIC · ADVANCED · PRODUCTION · LOGISTICS · UNITS · EXPERIMENTALS |
 | HUD world panel | seed / climate preset / terrain & biome under cursor / weather — *Climate >*, *New Seed*, *Weather >*, *Auto* |
-| FACTIONS | Faction inspector (theme, mechanics, T1-T5 roster) + *Play as this faction* |
+| FACTIONS | Faction inspector (theme, mechanics, shield / climbing summary) with **Factory Type** and **Tier** filters for the exact asymmetric rosters + *Play as this faction* |
+| Select a production building | Factory panel: role, **Tier X / 5**, *Upgrade to Tier X+1* button and its cumulative buildable units grouped T1..TX with role + `[Stationary Shield]` / `[Mountain Climber]` tags (click a unit to queue it) |
 | MULTIPLAYER / SERVERS | Host Open Server, Refresh/Search, Join Selected / Direct IP |
 
 ## Setup & running

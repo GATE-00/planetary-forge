@@ -47,6 +47,10 @@ func _process(_delta: float) -> bool:
 	test_metal_pipeline()
 	test_logistics_modes()
 	test_factory_roles()
+	test_rosters()
+	test_cumulative_factory_upgrades()
+	test_faction_asymmetry()
+	test_roster_runtime_and_hud()
 	test_weather_and_presets()
 	print("\nRESULT: %d passed, %d failed (Godot %s)" % [passed, failed, Engine.get_version_info().string])
 	for c in root.get_children():
@@ -682,7 +686,7 @@ func test_domains_and_passability() -> void:
 	check(p.can_build_at(deep, true) and not p.can_build_at(plains, true), "offshore platforms build on sea only")
 	# real movement across the start-site ridge (north 175-195 m)
 	var o := Vector3(0, 0.3, 1.0)
-	var t2 := TankUnit.new()
+	var t2 = TankUnit.new()
 	t2.place_on_planet(p, p.point_from_offset(o, 0, 150))
 	root.add_child(t2)
 	t2.move_target = p.snap_to_surface(p.point_from_offset(o, 0, 205))
@@ -887,7 +891,7 @@ func test_factory_roles() -> void:
 	for role in expect:
 		var f := FactoryBuilding.new()
 		f.set_role(role)
-		var uid := f.default_unit()
+		var uid = f.default_unit()
 		f.input = {ResourceTypes.Kind.REFINED_METAL: 40.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 40.0}
 		f.queue_unit(uid)
 		for i in 200:
@@ -935,6 +939,386 @@ func test_factory_roles() -> void:
 	var cap0 := truck_link.capacity
 	m._on_unit_built("haul_truck", m.showcase["depot"])
 	check(m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0) == 1 and truck_link.capacity > cap0, "truck depot: new Haul Truck raises truck-route capacity")
+	m.queue_free()
+
+
+# ---------------------------------------------------------------------------------
+const UR := FactionTypes.UnitRole
+const COMBAT_BUILDINGS := [0, 1, 2, 3]   # BARRACKS, VEHICLE_FACTORY, AIRFIELD, SHIPYARD
+
+
+func _mobile_shields(fid: int, tier := 0) -> Array:
+	return FactionDatabase.units_with_role(fid, UR.MOBILE_SHIELD, tier)
+
+
+func test_rosters() -> void:
+	print("[asymmetric T1-T5 rosters]")
+	var all_ids := {}
+	var dup := false
+	for f in FactionDatabase.factions():
+		for x in f.units:
+			dup = dup or all_ids.has(x.id)
+			all_ids[x.id] = true
+	check(not dup and all_ids.size() >= 400, "all %d unit ids unique across factions" % all_ids.size())
+	for f in FactionDatabase.factions():
+		var bad := []
+		var thin_roles := []
+		var total := 0
+		for r in COMBAT_BUILDINGS:
+			for t in range(1, 6):
+				var us := FactionDatabase.roster(f.id, r, t)
+				total += us.size()
+				if us.size() < 5 or us.size() > 8:
+					bad.append("%s T%d=%d" % [FactionTypes.FACTORY_NAMES[r], t, us.size()])
+				var roles := {}
+				var ids := {}
+				for x in us:
+					roles[x.unit_role] = true
+					ids[x.id] = true
+					if x.tier != t or x.factory_role != r:
+						bad.append("misfiled " + x.id)
+				if ids.size() != us.size():
+					bad.append("dup id in %d/%d" % [r, t])
+				if roles.size() < 4:
+					thin_roles.append("%s T%d (%d roles)" % [FactionTypes.FACTORY_NAMES[r], t, roles.size()])
+		check(bad.is_empty(), "%s: every (building, tier) has 5-8 distinct units %s" % [f.name, str(bad)])
+		check(thin_roles.is_empty(), "%s: every (building, tier) mixes >= 4 unit roles %s" % [f.name, str(thin_roles)])
+		print("    %s: %d combat units, %d total" % [f.name, total, f.units.size()])
+	# domains: barracks/vehicle = land (or amphibious), airfield = air, shipyard = sea (or amphibious)
+	var ok_dom := true
+	for f in FactionDatabase.factions():
+		for x in f.units:
+			match int(x.factory_role):
+				0, 1: ok_dom = ok_dom and (x.domain == UnitBase.UnitDomain.LAND or x.domain == UnitBase.UnitDomain.AMPHIBIOUS)
+				2: ok_dom = ok_dom and x.domain == UnitBase.UnitDomain.AIR
+				3: ok_dom = ok_dom and (x.domain == UnitBase.UnitDomain.SEA or x.domain == UnitBase.UnitDomain.AMPHIBIOUS)
+	check(ok_dom, "unit domains match their production building")
+	# asymmetry: role coverage differs by faction and not every tier has every role
+	var sigs := {}
+	for f in FactionDatabase.factions():
+		var sig := []
+		for t in range(1, 6):
+			var rs := {}
+			for r in COMBAT_BUILDINGS:
+				for x in FactionDatabase.roster(f.id, r, t):
+					rs[x.unit_role] = true
+			sig.append(rs.keys().size())
+		sigs[str(sig)] = true
+	check(sigs.size() >= 3, "factions field different role mixes per tier (%d distinct signatures)" % sigs.size())
+	var all_roles := {}
+	for f in FactionDatabase.factions():
+		for x in f.units:
+			all_roles[x.unit_role] = true
+	check(all_roles.size() == UR.size(), "every UnitRole is used by some faction (%d / %d)" % [all_roles.size(), UR.size()])
+	var missing_somewhere := false
+	for f in FactionDatabase.factions():
+		for t in range(1, 6):
+			var rs := {}
+			for x in FactionDatabase.roster(f.id, 1, t):
+				rs[x.unit_role] = true
+			missing_somewhere = missing_somewhere or not rs.has(UR.MOBILE_SHIELD) or not rs.has(UR.ANTI_AIR)
+	check(missing_somewhere, "not every tier has every role")
+	var specials_ok := true
+	for f in FactionDatabase.factions():
+		for x in f.units:
+			if x.unit_role == UR.MOBILE_SHIELD:
+				specials_ok = specials_ok and x.special_rules.has("shield_strength") and x.special_rules.has("shield_recharge")
+			elif x.special_rules.has("shield_strength"):
+				specials_ok = false
+	check(specials_ok, "only MOBILE_SHIELD units carry shield_strength / shield_recharge")
+	var dep_ok := true
+	for f in FactionDatabase.factions():
+		var depot_units = FactionDatabase.get_faction(f.id).units.filter(func(x): return x.factory_role == 4)
+		if f.logistics_mode == FactionTypes.LogisticsMode.ALL_IN_ONE:
+			dep_ok = dep_ok and depot_units.is_empty()
+		else:
+			dep_ok = dep_ok and depot_units.size() >= 5 and depot_units.all(func(x): return x.unit_role == UR.LOGISTICS_CARRIER and x.special_rules.carrier_mode == f.logistics_mode)
+	check(dep_ok, "logistics depots: carriers for truck / airship / rail factions, none for Helios monoliths")
+
+
+func test_cumulative_factory_upgrades() -> void:
+	print("[cumulative in-place factory upgrades]")
+	var f := FactoryBuilding.new()
+	f.faction_id = FactionTypes.FactionId.TERRAN_VANGUARD
+	f.set_role(FactoryBuilding.FactoryRole.BARRACKS)
+	root.add_child(f)
+	check(f.tech_tier == 1 and f.max_tier == 5, "factory starts at tech_tier 1 (max 5)")
+	var byt := f.get_available_units_by_tier()
+	check(byt.keys() == [1] and byt[1].size() >= 5, "T1 barracks lists only tier 1 (%d units)" % byt[1].size())
+	var t1: String = FactionDatabase.roster(f.faction_id, 0, 1)[0].id
+	var t2: String = FactionDatabase.roster(f.faction_id, 0, 2)[0].id
+	var t3: String = FactionDatabase.roster(f.faction_id, 0, 3)[0].id
+	var t4: String = FactionDatabase.roster(f.faction_id, 0, 4)[0].id
+	check(f.can_produce_unit(t1) and not f.can_produce_unit(t2) and not f.can_produce_unit(t3), "T1 barracks builds only T1 units")
+	check(f.queue_unit(t1) and not f.queue_unit(t2) and f.queue.size() == 1, "T1 barracks rejects queuing a T2 unit")
+	check(not f.can_produce_unit("tv_veh1_warden_mbt"), "barracks refuses vehicle-factory units")
+	check(not f.can_produce_unit("ha_bar1_beam_trooper_battalion"), "Terran barracks refuses Helios units")
+	check(not f.can_produce_unit("no_such_unit"), "unknown unit id rejected")
+	# upgrading costs metal + alloy
+	check(not f.upgrade_to_tier(2) and f.tech_tier == 1, "upgrade is refused without the metal / alloy")
+	check(not f.upgrade_to_tier(3, true) and f.tech_tier == 1, "tiers cannot be skipped")
+	f.input = {ResourceTypes.Kind.REFINED_METAL: 100.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 100.0}
+	var c2: Dictionary = FactoryBuilding.UPGRADE_COSTS[2]
+	check(f.upgrade_to_tier(2) and f.tech_tier == 2, "T1 -> T2 in place")
+	check(near(f.input[ResourceTypes.Kind.REFINED_METAL], 100.0 - c2.metal) and near(f.input[ResourceTypes.Kind.ALLOY_COMPONENTS], 100.0 - c2.alloy), "upgrade paid metal + alloy")
+	var ids2 := f.get_available_units().map(func(x): return x.id)
+	check(f.can_produce_unit(t1) and f.can_produce_unit(t2) and not f.can_produce_unit(t3), "T2 barracks builds T1 + T2, not T3")
+	check(f.get_available_units_by_tier().keys() == [1, 2] and ids2.size() == FactionDatabase.available_units(0, 0, 2).size(), "available units grouped T1..T2")
+	var pre_q := f.queue.size()
+	check(f.queue_unit(t2) and f.queue.size() == pre_q + 1, "T2 unit can now be queued")
+	f.input = {ResourceTypes.Kind.REFINED_METAL: 400.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 400.0}
+	check(f.upgrade_to_tier(3) and f.tech_tier == 3, "T2 -> T3")
+	check(f.can_produce_unit(t1) and f.can_produce_unit(t2) and f.can_produce_unit(t3) and not f.can_produce_unit(t4), "T3 barracks builds T1+T2+T3")
+	var n3 := 0
+	for t in f.get_available_units_by_tier():
+		n3 += f.get_available_units_by_tier()[t].size()
+	check(n3 == f.get_available_units().size() and n3 >= 15, "cumulative count T1..T3 = %d units" % n3)
+	var q_before := f.queue.size()
+	check(not f.queue_unit(t4) and f.queue.size() == q_before, "attempting to queue a T4 unit on a T3 factory is rejected")
+	check(f.hp <= f.max_hp and f.max_hp > FactoryBuilding.BASE_FACTORY_HP, "upgrades harden the building (%.0f HP)" % f.max_hp)
+	# timed path: pays now, draws energy over time, production paused meanwhile
+	f.input = {ResourceTypes.Kind.REFINED_METAL: 400.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 400.0}
+	check(f.start_upgrade() and f.upgrading and f.upgrade_target == 4, "start_upgrade() begins the T3 -> T4 upgrade")
+	check(f.energy_demand() > 0.0 and not f.start_upgrade(), "upgrade draws energy and cannot be double-started")
+	for i in 600:
+		f.sim_tick(0.1)
+	check(f.tech_tier == 4 and not f.upgrading, "timed upgrade completes -> Tier 4")
+	check(f.can_produce_unit(t4), "T4 units unlocked after the timed upgrade")
+	# save-up path
+	f.input = {}
+	f.request_upgrade()
+	check(f.upgrade_pending and f.input_cap >= FactoryBuilding.UPGRADE_COSTS[5].metal, "request_upgrade() without funds raises the stock cap to save up")
+	f.input = {ResourceTypes.Kind.REFINED_METAL: 450.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 250.0}
+	f.sim_tick(0.1)
+	check(f.upgrading and f.upgrade_target == 5, "pending upgrade starts automatically once affordable")
+	f.upgrade_progress = 1000.0
+	f.sim_tick(0.1)
+	check(f.tech_tier == 5 and not f.can_upgrade() and not f.start_upgrade() and not f.upgrade_to_tier(6, true), "factory maxes out at Tier 5")
+	check(f.get_available_units().size() == FactionDatabase.roster(0, 0).size() and f.get_locked_units().is_empty(), "T5 barracks unlocks the full roster")
+	# a produced roster unit runs through the normal build loop
+	var g := FactoryBuilding.new()
+	g.faction_id = FactionTypes.FactionId.IRONCLAD_SYNDICATE
+	g.set_role(FactoryBuilding.FactoryRole.VEHICLE_FACTORY)
+	var uid: String = FactionDatabase.roster(g.faction_id, 1, 1)[0].id
+	g.input = {ResourceTypes.Kind.REFINED_METAL: 40.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 40.0}
+	check(g.queue_unit(uid), "vehicle factory queues its own T1 unit (%s)" % uid)
+	for i in 300:
+		g.sim_tick(0.1)
+	check(g.built_log == [uid] and FactoryBuilding.unit_class_of(uid) == "TankUnit", "roster unit is built and classified")
+	g.free()
+	# logistics depot cumulative tiers
+	var d := FactoryBuilding.new()
+	d.faction_id = FactionTypes.FactionId.ZEPHYR_COLLECTIVE
+	d.set_role(FactoryBuilding.FactoryRole.LOGISTICS_DEPOT)
+	check(d.get_available_units().size() == 1 and d.upgrade_to_tier(2, true) and d.get_available_units().size() == 2, "logistics depot upgrades cumulatively too")
+	d.free()
+	# every production role supports the same upgrade path
+	var roles_ok := true
+	for r in 5:
+		var x := FactoryBuilding.new()
+		x.set_role(r)
+		for t in range(2, 6):
+			roles_ok = roles_ok and x.upgrade_to_tier(t, true) and x.tech_tier == t
+		x.free()
+	check(roles_ok, "all five production building types upgrade T1 -> T5")
+	f.queue_free()
+
+
+func test_faction_asymmetry() -> void:
+	print("[faction asymmetry: shields, climbing, doctrine]")
+	var TV := FactionTypes.FactionId.TERRAN_VANGUARD
+	var HA := FactionTypes.FactionId.HELIOS_ASCENDANCY
+	var ZC := FactionTypes.FactionId.ZEPHYR_COLLECTIVE
+	var IS := FactionTypes.FactionId.IRONCLAD_SYNDICATE
+	# --- Helios: mobile shields early and in every tier, strictly stronger than everyone else
+	var he_tiers := []
+	for t in range(1, 6):
+		he_tiers.append(not _mobile_shields(HA, t).is_empty())
+	check(he_tiers == [true, true, true, true, true], "Helios fields mobile shield generators at T1, T2, T3, T4 and T5")
+	check(_mobile_shields(HA).size() >= 10, "Helios has many mobile shield variants (%d)" % _mobile_shields(HA).size())
+	var better := true
+	var checked := 0
+	for t in range(1, 6):
+		var h_min_s := INF
+		var h_min_r := INF
+		for x in _mobile_shields(HA, t):
+			h_min_s = minf(h_min_s, x.special_rules.shield_strength)
+			h_min_r = minf(h_min_r, x.special_rules.shield_recharge)
+		for other in [TV, ZC, IS]:
+			for x in _mobile_shields(other, t):
+				checked += 1
+				better = better and h_min_s > x.special_rules.shield_strength and h_min_r > x.special_rules.shield_recharge
+	check(better and checked >= 6, "every Helios shield beats every rival shield of the same tier in strength AND recharge (%d comparisons)" % checked)
+	var he_best := 0.0
+	var other_best := 0.0
+	for x in _mobile_shields(HA):
+		he_best = maxf(he_best, x.special_rules.shield_strength)
+	for other in [TV, ZC, IS]:
+		for x in _mobile_shields(other):
+			other_best = maxf(other_best, x.special_rules.shield_strength)
+	check(he_best > other_best, "Helios has the strongest mobile shield overall (%d > %d)" % [he_best, other_best])
+	var wider := true
+	for t in range(1, 6):
+		var h_rad := 0.0
+		var o_rad := 0.0
+		for x in _mobile_shields(HA, t):
+			h_rad = maxf(h_rad, x.special_rules.shield_radius)
+		for other in [TV, ZC, IS]:
+			for x in _mobile_shields(other, t):
+				o_rad = maxf(o_rad, x.special_rules.shield_radius)
+		wider = wider and h_rad > o_rad
+	check(wider, "Helios shield bubbles are wider than rivals' at every tier")
+	var he_aa := FactionDatabase.units_with_role(HA, UR.ANTI_AIR).size()
+	check(he_aa >= 10 and FactionDatabase.units_with_role(HA, UR.FLAK).is_empty(), "Helios: plenty of laser AA, no ballistic flak (%d AA)" % he_aa)
+	check(FactionDatabase.units_with_role(HA, UR.ARTILLERY).size() >= 8, "Helios: prism artillery at many tiers")
+	# --- Syndicate: shields ONLY at T3 and T5; the T5 one is stationary-only
+	var is_tiers := []
+	for t in range(1, 6):
+		is_tiers.append(_mobile_shields(IS, t).size())
+	check(is_tiers[0] == 0 and is_tiers[1] == 0 and is_tiers[3] == 0, "Syndicate has NO mobile shield generators at T1, T2 or T4")
+	check(is_tiers[2] >= 1 and is_tiers[4] >= 1, "Syndicate fields mobile shields only at T3 and T5")
+	check(_mobile_shields(IS).size() == _mobile_shields(IS, 3).size() + _mobile_shields(IS, 5).size(), "no other Syndicate shield exists")
+	var t3s: Dictionary = _mobile_shields(IS, 3)[0]
+	var t5s: Dictionary = _mobile_shields(IS, 5)[0]
+	check(t3s.name == "Bunker-Shield Crawler" and not t3s.special_rules.get("shield_stationary_only", false), "T3 Bunker-Shield Crawler shields while moving")
+	check(t5s.special_rules.get("shield_stationary_only", false) == true and t5s.name == "Siege Bastion Crawler", "T5 Siege Bastion shield_stationary_only == true")
+	for x in FactionDatabase.get_faction(IS).units:
+		if x.special_rules.get("shield_stationary_only", false) and x.id != t5s.id:
+			check(false, "unexpected stationary shield " + x.id)
+	check(FactionDatabase.units_with_role(IS, UR.FLAK).size() >= 18 and FactionDatabase.units_with_role(IS, UR.ARTILLERY).size() >= 12, "Syndicate: heavy flak + siege artillery presence")
+	# is_shield_active on UnitBase driven from the data
+	var bastion := TankUnit.new()
+	bastion.apply_unit_def(t5s)
+	check(bastion.shield_stationary_only and bastion.max_shield == t5s.special_rules.shield_strength and bastion.shield == bastion.max_shield, "UnitBase.apply_unit_def copies shield + stationary-only rule")
+	check(bastion.is_shield_active(false) and not bastion.is_shield_active(true), "is_shield_active: ON when stationary, OFF when moving")
+	bastion.move_target = Vector3(0, 0, 1)
+	check(bastion.is_moving(), "move order marks the unit as moving")
+	var s0 := bastion.shield
+	var hp0 := bastion.hp
+	bastion.take_damage(1000.0)
+	check(bastion.shield == s0 and bastion.hp < hp0, "moving Siege Bastion: shield is offline (damage goes straight to hull)")
+	bastion.shield = 0.0
+	bastion.regen_shield(5.0)
+	check(bastion.shield == 0.0, "moving Siege Bastion: shield does not recharge")
+	bastion.move_target = null
+	bastion.take_damage(1000.0)
+	check(bastion.shield < bastion.max_shield, "stationary Siege Bastion: shield absorbs damage")
+	bastion.regen_shield(5.0)
+	check(bastion.shield > 0.0, "stationary Siege Bastion: shield recharges")
+	bastion.free()
+	var mover := TankUnit.new()
+	mover.apply_unit_def(t3s)
+	mover.move_target = Vector3(0, 0, 1)
+	check(mover.is_shield_active(true) and mover.is_shield_active(false), "ordinary mobile shield stays active while moving")
+	mover.free()
+	# --- Zephyr: every land unit climbs mountains; no ground shields at T1-T2
+	var zc_land = FactionDatabase.get_faction(ZC).units.filter(func(x): return x.domain == UnitBase.UnitDomain.LAND and x.factory_role in [0, 1])
+	check(zc_land.size() >= 50 and zc_land.all(func(x): return x.can_climb_mountains and x.special_rules.get("can_climb_mountains", false)),
+			"all %d Zephyr barracks + vehicle-factory land units have can_climb_mountains" % zc_land.size())
+	var others_land := []
+	for fid in [TV, HA, IS]:
+		others_land.append_array(FactionDatabase.get_faction(fid).units.filter(func(x): return x.domain == UnitBase.UnitDomain.LAND))
+	check(others_land.size() >= 100 and others_land.all(func(x): return not x.can_climb_mountains), "no Terran / Helios / Syndicate land unit climbs mountains (%d checked)" % others_land.size())
+	var zc_early_ground := false
+	for t in [1, 2]:
+		for x in _mobile_shields(ZC, t):
+			zc_early_ground = zc_early_ground or x.domain != UnitBase.UnitDomain.AIR
+	check(not zc_early_ground, "Zephyr: no ground mobile shields at T1-T2 (only airborne projectors)")
+	var zc_late_ground := _mobile_shields(ZC).filter(func(x): return x.tier >= 3 and x.domain == UnitBase.UnitDomain.LAND)
+	var zc_air := _mobile_shields(ZC).filter(func(x): return x.domain == UnitBase.UnitDomain.AIR)
+	check(zc_late_ground.size() >= 3 and zc_air.size() >= 3, "Zephyr: light flicker shields from T3 + airborne shield projectors")
+	var zc_air_n := 0
+	var tv_air_n := 0
+	for t in [1, 2]:
+		zc_air_n += FactionDatabase.roster(ZC, 2, t).size()
+		tv_air_n += FactionDatabase.roster(TV, 2, t).size()
+	check(zc_air_n > tv_air_n, "Zephyr has a richer early Airfield than Terran (%d vs %d units at T1-T2)" % [zc_air_n, tv_air_n])
+	# --- Terran: moderate shields from T2, amphibious versatility, balanced
+	var tv_first := 99
+	for x in _mobile_shields(TV):
+		tv_first = mini(tv_first, x.tier)
+	check(tv_first == 2 and _mobile_shields(TV, 1).is_empty(), "Terran mobile shields start at T2")
+	var tv_amph = FactionDatabase.get_faction(TV).units.filter(func(x): return x.unit_role == UR.AMPHIBIOUS)
+	check(tv_amph.size() >= 5 and tv_amph.all(func(x): return x.domain == UnitBase.UnitDomain.AMPHIBIOUS), "Terran amphibious line (%d units)" % tv_amph.size())
+	var tv_roles := {}
+	for x in FactionDatabase.get_faction(TV).units:
+		tv_roles[x.unit_role] = true
+	check(tv_roles.size() >= 15, "Terran covers %d of %d unit roles (jack of all trades)" % [tv_roles.size(), UR.size()])
+	check(FactionDatabase.units_with_role(TV, UR.ANTI_AIR).size() >= 12 and FactionDatabase.units_with_role(TV, UR.MOBILE_MISSILE).size() >= 10, "Terran: solid AA + mobile missile launchers")
+	var tv_ms_best := 0.0
+	for x in _mobile_shields(TV):
+		tv_ms_best = maxf(tv_ms_best, x.special_rules.shield_strength)
+	check(tv_ms_best < he_best, "Terran shields are moderate, never Helios-grade")
+	# signature units still exist
+	for id in ["tv_bastion_dreadnought", "ha_solaris_archon", "zc_apex_ridgestrider", "is_world_foundry"]:
+		check(not FactionDatabase.find_unit(id).is_empty() and FactionDatabase.find_unit(id).unit_role == UR.EXPERIMENTAL and FactionDatabase.find_unit(id).tier == 5, "signature T5 experimental " + id)
+	check(FactionTypes.special_tags(t5s).contains("[Stationary Shield]") and FactionTypes.special_tags(zc_land[0]).contains("[Mountain Climber]"), "special tags: [Stationary Shield] / [Mountain Climber]")
+
+
+func test_roster_runtime_and_hud() -> void:
+	print("[roster units in the live scene + HUD]")
+	var m: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(m)
+	# spawn straight from a roster definition
+	var bast := FactionDatabase.find_unit("is_veh5_siege_bastion_crawler")
+	var n0: int = m.mobile_units.size()
+	var fac: FactoryBuilding = m.showcase["factory"]
+	var u: UnitBase = m._on_roster_unit_built(bast, fac, m.planet.point_from_offset(fac.position, 7.0, -9.0))
+	check(u is TankUnit and m.mobile_units.size() == n0 + 1 and u.unit_def_id == "is_veh5_siege_bastion_crawler", "roster unit spawns as a configured TankUnit")
+	check(u.shield_stationary_only and u.faction_id == FactionTypes.FactionId.IRONCLAD_SYNDICATE and u.scale_meters == bast.scale_m, "spawned unit carries faction, size and shield rule")
+	var zspider := FactionDatabase.find_unit("zc_veh2_ridgewalker_assault_strider")
+	var zs: UnitBase = m._on_roster_unit_built(zspider, fac, m.planet.point_from_offset(fac.position, 7.0, -12.0))
+	check(zs is SpiderBot and zs.can_climb_mountains, "Zephyr vehicle-factory units spawn as mountain-climbing spider bots")
+	var carrier := FactionDatabase.find_unit("tv_dep2_heavy_hauler")
+	var f0: int = m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0)
+	m._on_roster_unit_built(carrier, fac, fac.position)
+	check(m.logistics_fleet.get(FactionTypes.LogisticsMode.TRUCK_ROUTE, 0) == f0 + 1, "roster carrier raises route capacity")
+	# HUD factory panel
+	var bar: FactoryBuilding = m.showcase["barracks"]
+	check(bar.faction_id == m.player_faction and bar.tech_tier == 1, "showcase barracks starts at Tier 1 for the player faction")
+	m.selected = bar
+	m.hud._refresh()
+	var h: Hud = m.hud
+	check(h.factory_panel.visible and h.factory_title.text.contains("Tier 1 / 5"), "HUD: factory panel shows role + 'Tier 1 / 5' (%s)" % h.factory_title.text)
+	check(h.factory_upgrade_btn.text.contains("Tier 2") and not h.factory_upgrade_btn.disabled, "HUD: 'Upgrade to Tier 2' button (%s)" % h.factory_upgrade_btn.text)
+	check(h.factory_list.item_count == 1 + FactionDatabase.roster(bar.faction_id, 0, 1).size(), "HUD: T1 units listed under one tier header")
+	bar.upgrade_to_tier(2, true)
+	bar.upgrade_to_tier(3, true)
+	h._refresh_factory_panel()
+	check(h.factory_title.text.contains("Tier 3 / 5") and h.factory_upgrade_btn.text.contains("Tier 4"), "HUD: updates to Tier 3 / 5 with Upgrade to Tier 4")
+	var heads := 0
+	var lines := []
+	for i in h.factory_list.item_count:
+		if h.factory_list_ids[i] == "":
+			heads += 1
+		else:
+			lines.append(h.factory_list.get_item_text(i))
+	check(heads == 3 and lines.size() == FactionDatabase.available_units(bar.faction_id, 0, 3).size(), "HUD: cumulative units grouped T1..T3 (%d units)" % lines.size())
+	check(lines.all(func(l): return l.contains("<") and l.contains(">")), "HUD: unit lines carry role tags")
+	var shield_line := Hud.unit_line(FactionDatabase.find_unit("is_veh5_siege_bastion_crawler"))
+	check(shield_line.contains("[Stationary Shield]") and Hud.unit_line(zspider).contains("[Mountain Climber]"), "HUD: [Stationary Shield] and [Mountain Climber] notes")
+	m.selected = m.showcase["extractor"]
+	m.hud._refresh()
+	check(not h.factory_panel.visible, "HUD: factory panel hides for other selections")
+	# network command path
+	var fid: int = bar.get_meta("net_id")
+	bar.input = {ResourceTypes.Kind.REFINED_METAL: 400.0, ResourceTypes.Kind.ALLOY_COMPONENTS: 400.0}
+	m._on_command_applied({"type": "upgrade", "id": fid}, 1)
+	check(bar.upgrading and bar.upgrade_target == 4, "host-authoritative 'upgrade' command starts the upgrade")
+	m._on_command_applied({"type": "produce", "id": fid, "unit": FactionDatabase.roster(bar.faction_id, 0, 3)[0].id}, 1)
+	m._on_command_applied({"type": "produce", "id": fid, "unit": FactionDatabase.roster(bar.faction_id, 0, 5)[0].id}, 1)
+	check(bar.queue.size() == 1, "'produce' command queues allowed units and rejects locked tiers")
+	# FACTIONS drawer filters
+	for fidx in 4:
+		h.show_faction(fidx)
+	h.set_faction_filter(1, 3)
+	var txt := h.faction_text.text
+	check(txt.contains("Vehicle Factory") and txt.contains("T3 -") and not txt.contains("Barracks"), "FACTIONS drawer filters by factory type + tier")
+	h.set_faction_filter(-1, 0)
+	check(h.faction_text.text.contains("Barracks") and h.faction_text.text.contains("Shipyard") and h.faction_text.text.contains("Mobile shields:"), "FACTIONS drawer: all buildings, tiers and shield summary")
+	h.show_faction(FactionTypes.FactionId.IRONCLAD_SYNDICATE)
+	check(h.faction_text.text.contains("T3 x1, T5 (stationary only) x1"), "FACTIONS drawer: Syndicate shield summary (T3 and stationary T5 only)")
+	check(h.factory_type_opt.item_count == 6 and h.factory_tier_opt.item_count == 6, "FACTIONS drawer has Factory Type and Tier selectors")
 	m.queue_free()
 
 

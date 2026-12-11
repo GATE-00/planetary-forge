@@ -365,8 +365,10 @@ func create_building(t: int, pos: Vector3, role := -1) -> BuildingBase:
 		b.bind_nearest_deposit(manager.resource_nodes)
 	if b is AllInOneMetalFacility:
 		b.bind_nearest_deposit(manager.resource_nodes)
-	if b is FactoryBuilding and role >= 0:
-		b.set_role(role)
+	if b is FactoryBuilding:
+		b.faction_id = player_faction
+		if role >= 0:
+			b.set_role(role)
 	var shipyard_blocked: bool = b is FactoryBuilding and b.factory_role == FactoryBuilding.FactoryRole.SHIPYARD \
 			and _nearest_water(b.position, 30.0) == Vector3.ZERO
 	if shipyard_blocked or not planet.can_build_at(b.position, b.allow_offshore):
@@ -484,6 +486,10 @@ var logistics_fleet := {}
 
 func _on_unit_built(unit_id: String, factory: FactoryBuilding) -> void:
 	var at := planet.point_from_offset(factory.position, 7.0, -9.0 + randf() * 4.0)
+	var def := FactionDatabase.find_unit(unit_id)
+	if not def.is_empty():
+		_on_roster_unit_built(def, factory, at)
+		return
 	match unit_id:
 		"tank":
 			var t := spawn_tank(at, 0)
@@ -502,6 +508,37 @@ func _on_unit_built(unit_id: String, factory: FactoryBuilding) -> void:
 				for l in manager.links:
 					if is_instance_valid(l) and l.mode == mode:
 						l.apply_fleet(logistics_fleet[mode])
+
+
+## A faction-roster unit finished: spawn the matching unit class and configure it from its definition.
+## Logistics carriers raise their route capacity instead of spawning a mobile unit.
+func _on_roster_unit_built(def: Dictionary, factory: FactoryBuilding, at: Vector3) -> UnitBase:
+	if def.unit_role == FactionTypes.UnitRole.LOGISTICS_CARRIER:
+		var mode: int = def.special_rules.carrier_mode
+		logistics_fleet[mode] = int(logistics_fleet.get(mode, 0)) + 1
+		for l in manager.links:
+			if is_instance_valid(l) and l.mode == mode:
+				l.apply_fleet(logistics_fleet[mode])
+		return null
+	var u: UnitBase = null
+	match int(def.factory_role):
+		FactoryBuilding.FactoryRole.BARRACKS: u = InfantryBattalion.new()
+		FactoryBuilding.FactoryRole.VEHICLE_FACTORY: u = SpiderBot.new() if def.can_climb_mountains else TankUnit.new()
+		FactoryBuilding.FactoryRole.AIRFIELD: u = AirUnit.new()
+		FactoryBuilding.FactoryRole.SHIPYARD:
+			at = _nearest_water(factory.position, 60.0)
+			if at == Vector3.ZERO:
+				return null
+			u = NavalUnit.new()
+	if u == null:
+		return null
+	var proto_scale := u.scale_meters
+	u.apply_unit_def(def)
+	u.faction_id = def.faction_id
+	u.visual_scale = clampf(def.scale_m / maxf(proto_scale, 0.1), 0.3, 60.0) * u.visual_scale
+	u.place_on_planet(planet, at)
+	_register_unit(u)
+	return u
 
 
 func _nearest_water(from: Vector3, max_r: float) -> Vector3:
@@ -545,6 +582,14 @@ func _on_command_applied(cmd: Dictionary, _sender: int) -> void:
 				e.take_damage(1.0e9, true)
 		"skirmish":
 			spawn_skirmish_targets()
+		"upgrade":
+			var f: Node = entities.get(int(cmd.id))
+			if f is FactoryBuilding:
+				f.request_upgrade()
+		"produce":
+			var fb: Node = entities.get(int(cmd.id))
+			if fb is FactoryBuilding:
+				fb.queue_unit(str(cmd.unit))
 		"spawn":
 			match str(cmd.get("unit", "")):
 				"tank": spawn_tank(cmd.pos, 0)

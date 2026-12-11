@@ -99,6 +99,17 @@ Full detail in [ECONOMY.md](ECONOMY.md). `ResourceTypes`: `RAW_METAL_ORE`, `REFI
 `MassStorage` → `LogisticsLink` in the faction's `LogisticsMode` (**truck route**, **cargo airship**, **rail + freight train**)
 → `ProcessorBuilding` (Smelter: ore → refined metal) → `ComponentFabricator` (metal → alloy components) →
 `FactoryBuilding` with a `FactoryRole` (BARRACKS / VEHICLE_FACTORY / AIRFIELD / SHIPYARD / LOGISTICS_DEPOT).
+
+**Cumulative in-place tier upgrades.** `FactoryBuilding.tech_tier` (1..`max_tier` 5) upgrades in place via `upgrade_to_tier()` (instant) or
+`start_upgrade()` / `request_upgrade()` (timed, draws grid energy, saves up if unaffordable). A factory at tier N builds every unit of
+tiers 1..N for its `(faction_id, factory_role)`: `get_available_units()`, `get_available_units_by_tier()`, `can_produce_unit(id)`;
+`queue_unit()` rejects units above `tech_tier`. Rosters are data in `scripts/factions/rosters/roster_*.gd` (one
+`_u(id, name, tier, domain, factory_role, unit_role, cost_metal, cost_alloy, hp, summary, special_rules)` row per unit, `FactionTypes.UnitRole`
+enum, `special_rules` such as `shield_strength`, `shield_stationary_only`, `can_climb_mountains`, `carrier_mode`) and queried through
+`FactionDatabase.roster()/available_units()/units_with_role()`. 5-8 units per (faction, building, tier), deliberately asymmetric (Helios
+mobile shields at T1-T5; Syndicate only T3 + a stationary-only T5; Zephyr light flicker/airborne shields; Terran moderate from T2).
+`UnitBase.apply_unit_def()` configures spawned units and `is_shield_active(is_moving)` gates stationary-only shields.
+
 Helios skips routes: `AllInOneMetalFacility` (Monolith) extracts, refines, fabricates and stores in one building and
 hands off to adjacent factories. Route validity is terrain-aware (`LogisticsLink.is_route_valid`: ground modes sample
 the great-circle path and reject mountains/sea; airships fly above the tallest terrain).
@@ -172,10 +183,10 @@ bloom **0.04**, HDR threshold **1.35** (softlight blend) and every emissive goes
 
 ## 11. Tests
 
-`tests/run_tests.gd` (run via `tests/run_tests.sh`, 274 checks) covers spherical math, scale hierarchy, adjacency (1–4
+`tests/run_tests.gd` (run via `tests/run_tests.sh`, 375 checks) covers spherical math, scale hierarchy, adjacency (1–4
 storages, caps, removal), the 3-stage resource chain, defense, scheduler, networking + server browser, camera, main
 scene, HUD, strategic CRT mode, **bloom limits**, **4 factions × T1–T5 × land/air/sea**, **generator determinism (same
 seed ⇒ same planet, incl. the threaded build)**, **all six terrain types present**, **LAND/AIR/SEA/AMPHIBIOUS
 passability** (tank stopped at the ridge, spider climbs it), **can_build_at**, spider/air/naval prototypes, extractor tiers
 + offshore deposits, **all 4 logistics modes** (route validity, rail > truck > airship throughput, Monolith hand-off),
-**factory roles** (each building produces its unit class; depots add carriers) and **presets → weather + CRT hiding**.
+**factory roles** (each building produces its unit class; depots add carriers), **5-8 units per faction/building/tier rosters**, **cumulative factory tier upgrades**, **Helios vs Syndicate vs Zephyr vs Terran shield / climbing asymmetry** (incl. stationary-only shields) and the factory HUD panel/FACTIONS filters and **presets → weather + CRT hiding**.
